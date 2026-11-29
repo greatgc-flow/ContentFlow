@@ -6,9 +6,27 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from tools.probe_managed_move import fingerprint, require_standard_user, runtime_lock
+from tools.probe_signed_engram import require_dedicated_account
 
 
 class ManagedMoveProbeTests(unittest.TestCase):
+    def test_dedicated_account_requires_exact_distinct_sid_and_non_admin_token(self):
+        account = "S-1-5-21-10-20-30-1007"
+        runner = "S-1-5-21-10-20-30-1001"
+        identity = {"sid": account, "effective_admin": False}
+        self.assertIsNone(require_dedicated_account(identity, account, runner))
+        for candidate, expected, orchestrator in (
+            (identity | {"effective_admin": True}, account, runner),
+            (identity | {"effective_admin": 0}, account, runner),
+            (identity | {"sid": runner}, account, runner),
+            (identity, account, account),
+            ({"sid": account}, account, runner),
+            ({"sid": "any", "effective_admin": False}, "any", runner),
+        ):
+            with self.subTest(candidate=candidate, expected=expected, orchestrator=orchestrator):
+                with self.assertRaisesRegex(ValueError, "dedicated standard-user"):
+                    require_dedicated_account(candidate, expected, orchestrator)
+
     def test_standard_user_proof_requires_explicit_non_admin_result(self):
         self.assertIs(require_standard_user(False), False)
         for result in (True, None, 0):
