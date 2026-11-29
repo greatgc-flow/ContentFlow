@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: greatgc-flow/Engram
-          ref: 8ae3ec4c0577a40b5a5f79fa4d41541a029db0ee
+          ref: dc17582829e613bca95035c63da28f394ea8428d
           path: _paired-engram
           fetch-depth: 0
           persist-credentials: false
@@ -132,4 +132,100 @@ jobs:
           if ($result.offline_rebuild -ne 'PASS' -or $result.different_windows_volumes -cne $true -or
               $result.effective_admin -cne $false -or $result.signed_child_effective_admin -cne $false) {
             throw 'Explicit non-admin proof from both processes is required'
+          }
+      - name: Install and recover the signed package under a separate Windows standard user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $name = 'cf-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+          $password = 'Cf9!' + [guid]::NewGuid().ToString('N')
+          $root = Join-Path $env:RUNNER_TEMP $name
+          $inputRoot = Join-Path $root 'inputs'
+          $out = Join-Path $root 'output'
+          New-Item -ItemType Directory -Path $inputRoot, $out | Out-Null
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          $created = $false
+          $registered = $false
+          try {
+            $user = New-LocalUser -Name $name -Password $secure
+            $created = $true
+            $accountSid = $user.SID.Value
+            $users = 'S-1-5-32-545'
+            $admins = 'S-1-5-32-544'
+            if (!(Get-LocalGroupMember -SID $users | Where-Object { $_.SID.Value -eq $accountSid })) {
+              Add-LocalGroupMember -SID $users -Member $user
+            }
+            if (Get-LocalGroupMember -SID $admins | Where-Object { $_.SID.Value -eq $accountSid }) {
+              throw 'The dedicated user must have standard account membership'
+            }
+            Copy-Item -LiteralPath contentflow, tools -Destination $inputRoot -Recurse
+            New-Item -ItemType Directory -Path (Join-Path $inputRoot 'design') | Out-Null
+            Copy-Item -LiteralPath design/engram-package-platform-v0.3 -Destination (Join-Path $inputRoot 'design') -Recurse
+            $engram = Join-Path $inputRoot 'Engram'
+            $archive = Join-Path $root 'engram.tar'
+            New-Item -ItemType Directory -Path $engram | Out-Null
+            git -C _paired-engram archive --format=tar --output=$archive HEAD _sys/core _sys/config _sys/defaults _sys/checks _sys/tests/fixtures/optional-pack tools/feasibility
+            if ($LASTEXITCODE -ne 0) { throw 'Could not export the pinned Engram test inputs' }
+            tar -xf $archive -C $engram
+            if ($LASTEXITCODE -ne 0) { throw 'Could not expand the pinned Engram test inputs' }
+            $wheel = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'contentflow-pair-wheel') -Filter '*.whl')
+            if ($wheel.Count -ne 1) { throw 'Expected a single pinned wheel' }
+            $localWheel = Join-Path $inputRoot $wheel[0].Name
+            Copy-Item -LiteralPath $wheel[0].FullName -Destination $localWheel
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $localWheel).Hash.ToLowerInvariant()
+            $python = (Get-Command python.exe).Source
+            $tool = Get-Command openssl -ErrorAction SilentlyContinue
+            if ($null -ne $tool) {
+              $openssl = $tool.Source
+            } else {
+              $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
+              $openssl = Join-Path $gitRoot 'usr/bin/openssl.exe'
+            }
+            $probe = Join-Path $inputRoot 'tools/probe_signed_engram.py'
+            $batch = Join-Path $inputRoot 'run.cmd'
+            $receipt = Join-Path $out 'receipt.txt'
+            $done = Join-Path $out 'exit.txt'
+            @(
+              '@echo off'
+              ('set "TEMP={0}"' -f $out)
+              ('set "TMP={0}"' -f $out)
+              'set "PIP_NO_INDEX=1"'
+              ('"{0}" -B -X utf8 "{1}" --engram "{2}" --wheel "{3}" --wheel-sha256 "{4}" --openssl "{5}" --account-sid "{6}" --runner-sid "{7}" > "{8}" 2>&1' -f $python,$probe,$engram,$localWheel,$digest,$openssl,$accountSid,$runnerSid,$receipt)
+              'set "PROBE_EXIT=%ERRORLEVEL%"'
+              ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+              ('move /y "{0}.pending" "{0}" >nul' -f $done)
+              'exit /b %PROBE_EXIT%'
+            ) | Set-Content -LiteralPath $batch -Encoding ascii
+            & icacls.exe $root /grant ('*{0}:(OI)(CI)RX' -f $accountSid) | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant access to the fixture inputs' }
+            & icacls.exe $out /grant ('*{0}:(OI)(CI)M' -f $accountSid) | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant access to the fixture output' }
+            $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument ('/d /c ""{0}""' -f $batch) -WorkingDirectory $inputRoot
+            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -AllowStartIfOnBatteries
+            Register-ScheduledTask -TaskName $name -User "$env:COMPUTERNAME\$name" -Password $password -RunLevel Limited -Action $action -Settings $settings | Out-Null
+            $registered = $true
+            Start-ScheduledTask -TaskName $name
+            $deadline = [DateTime]::UtcNow.AddMinutes(4)
+            while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+            if (Test-Path -LiteralPath $receipt) { $output = @(Get-Content -LiteralPath $receipt); $output | Write-Output }
+            if (!(Test-Path -LiteralPath $done)) {
+              $code = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+              throw "Dedicated standard user produced no receipt (task result $code)"
+            }
+            if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Dedicated user signed fixture failed' }
+            $result = $output[-1] | ConvertFrom-Json
+            if ($result.dedicated_standard_user -cne $true -or $result.clean_recovery -ne 'PASS' -or
+                $result.recovered_file_count -ne 14 -or $result.recovered_pending_minor -ne 70) {
+              throw 'Expected clean recovery evidence from the distinct Windows standard user'
+            }
+          } finally {
+            try {
+              if ($registered) {
+                if ((Get-ScheduledTask -TaskName $name).State -eq 'Running') { Stop-ScheduledTask -TaskName $name }
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false
+              }
+            } finally {
+              if ($created) { Remove-LocalUser -Name $name }
+            }
           }

@@ -2,9 +2,11 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from inspect import getsource
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -81,6 +83,45 @@ def _check(condition, message):
         raise ValueError(message)
 
 
+def require_dedicated_account(identity, expected_sid, runner_sid):
+    _check(re.fullmatch(r"S-1-5-21-\d+-\d+-\d+-\d+", expected_sid) is not None
+           and expected_sid != runner_sid and identity.get("sid") == expected_sid
+           and identity.get("effective_admin") is False,
+           "the signed fixture requires the dedicated standard-user account")
+
+
+def _windows_identity():
+    import csv
+    import ctypes
+    import os
+    import subprocess
+    from pathlib import Path
+
+    whoami = Path(os.environ["SystemRoot"]) / "System32/whoami.exe"
+    process = subprocess.run([whoami, "/user", "/fo", "csv", "/nh"],
+                             capture_output=True, check=True, timeout=10)
+    _, sid = next(csv.reader(process.stdout.decode("ascii", errors="replace").splitlines()))
+    return {"sid": sid, "effective_admin": bool(ctypes.windll.shell32.IsUserAnAdmin())}
+
+
+def _account_app():
+    return _SOURCE + getsource(_windows_identity) + """
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from contentflow.__main__ import main
+
+output = StringIO()
+with redirect_stdout(output):
+    code = main(["brief", "preview", "--json"])
+if code:
+    raise SystemExit(code)
+result = json.loads(output.getvalue())
+result["identity"] = _windows_identity()
+print(json.dumps(result))
+"""
+
+
 def _setup_ledgers(system, now):
     # This checkout seeds the live fixture. Only the signed wheel runs inside the managed subprocess.
     sys.path.insert(0, str(ROOT))
@@ -105,7 +146,13 @@ def _setup_ledgers(system, now):
     return live, SourceLedger, FixtureOutbox
 
 
-def probe(engram, wheel_path, expected_wheel, openssl):
+def probe(engram, wheel_path, expected_wheel, openssl, *, account_sid=None, runner_sid=None):
+    _check((account_sid is None) == (runner_sid is None), "both account identities are required")
+    app = _APP
+    if account_sid is not None:
+        _check(sys.platform == "win32", "dedicated account proof requires Windows")
+        require_dedicated_account(_windows_identity(), account_sid, runner_sid)
+        app = _account_app()
     for name, expected in _CONTRACTS.items():
         raw = (BASELINE / "contracts" / f"{name}.schema.json").read_bytes()
         _check(_bytes_digest(raw) == expected, "fixture wire contract changed")
@@ -134,12 +181,14 @@ def probe(engram, wheel_path, expected_wheel, openssl):
         system.mkdir()
         initialize_fixture(system)
         live, source_cls, outbox_cls = _setup_ledgers(system, now)
-        raw, artifact = _release(wheel, _APP, policy)
+        raw, artifact = _release(wheel, app, policy)
         release = admit(descriptor, policy, raw, sign(raw), artifact, _bytes_digest(raw), now)
         _check(install_signed(system, descriptor, 0, "runtime-a", release, policy=policy, now=now)["phase"]
                == "COMMITTED", "regression in signed install")
         brief = json.loads(launch_signed(system, descriptor, release, exe, pin, policy=policy, now=now))
         _check(brief["relative_decrease_percent"] == "25" and brief["test_only"], "wrong native brief")
+        if account_sid is not None:
+            require_dedicated_account(brief.get("identity", {}), account_sid, runner_sid)
         generation = "gen-" + release.manifest_sha256
         request = json.loads((BASELINE / "fixtures/cf.request.json").read_bytes())
         request.update(generation=generation, working_rel="ContentFlow/app/generations/" + generation,
@@ -177,7 +226,7 @@ def probe(engram, wheel_path, expected_wheel, openssl):
         with source_cls.open(review / "sources", DEFAULT_WORKSPACE) as restored:
             _check(restored.latest(OPERATION) is None, "restore revived a retired fixture source")
 
-        proposal, archive = _release(wheel, _APP + "\n# signed update\n", policy)
+        proposal, archive = _release(wheel, app + "\n# signed update\n", policy)
         update = admit(descriptor, policy, proposal, sign(proposal), archive, _bytes_digest(proposal), now)
         try:
             install_signed(system, descriptor, 1, "runtime-b", update, policy=policy, now=now,
@@ -229,8 +278,10 @@ def probe(engram, wheel_path, expected_wheel, openssl):
                    and retained_inventory(clean) == before, "fresh recovery changed the retained inventory")
             _check(install_signed(clean, descriptor, 0, "runtime-a", release, policy=policy, now=now)["phase"]
                    == "COMMITTED", "clean signed install did not commit")
-            _check(json.loads(launch_signed(clean, descriptor, release, exe, pin, policy=policy, now=now))
-                   ["relative_decrease_percent"] == "25", "clean signed application failed")
+            clean_brief = json.loads(launch_signed(clean, descriptor, release, exe, pin, policy=policy, now=now))
+            _check(clean_brief["relative_decrease_percent"] == "25", "clean signed application failed")
+            if account_sid is not None:
+                require_dedicated_account(clean_brief.get("identity", {}), account_sid, runner_sid)
             clean_live = clean / retained_roots[0]
             with source_cls.open(clean_live, DEFAULT_WORKSPACE) as source:
                 _check(source.latest(OPERATION) is None, "clean restore reactivated a retired source")
@@ -252,7 +303,8 @@ def probe(engram, wheel_path, expected_wheel, openssl):
                 "pending": "UNKNOWN", "rollback": "ROLLED_BACK", "root_move": "PASS",
                 "remove_reinstall": "PASS", "retained_file_count": len(before),
                 "clean_recovery": "PASS", "recovery_bundle_sha256": exported["sha256"],
-                "recovered_file_count": restored["files"], "recovered_pending_minor": 70}
+                "recovered_file_count": restored["files"], "recovered_pending_minor": 70,
+                "dedicated_standard_user": account_sid is not None}
 
 
 def main():
@@ -261,9 +313,12 @@ def main():
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--wheel-sha256", required=True)
     parser.add_argument("--openssl", type=Path, required=True)
+    parser.add_argument("--account-sid")
+    parser.add_argument("--runner-sid")
     args = parser.parse_args()
     print(json.dumps(probe(args.engram.resolve(), args.wheel.resolve(), args.wheel_sha256,
-                           args.openssl.resolve()), sort_keys=True))
+                           args.openssl.resolve(), account_sid=args.account_sid, runner_sid=args.runner_sid),
+                     sort_keys=True))
 
 
 if __name__ == "__main__":
