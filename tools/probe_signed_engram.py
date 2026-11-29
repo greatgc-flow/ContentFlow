@@ -112,6 +112,7 @@ def probe(engram, wheel_path, expected_wheel, openssl):
     sys.path.insert(0, str(engram / "tools/feasibility"))
     from pack_catalog import load_fixtures
     from optional_pack_group import initialize_fixture, recover
+    from optional_pack_recovery import export_retired_data, restore_retired_data
     from optional_pack_release import TrustPolicy, admit, install_signed, launch_adapter, launch_signed, remove_signed
     from core.env_ops import SimulatedCrash
 
@@ -198,11 +199,11 @@ def probe(engram, wheel_path, expected_wheel, openssl):
                ["relative_decrease_percent"] == "25", "signed generation failed after root move")
         retained_roots = (live.relative_to(system), original.parent.relative_to(system), review.relative_to(system))
 
-        def retained_inventory():
-            return {p.relative_to(moved): _bytes_digest(p.read_bytes())
-                    for directory in retained_roots for p in (moved / directory).rglob("*") if p.is_file()}
+        def retained_inventory(root):
+            return {p.relative_to(root): _bytes_digest(p.read_bytes())
+                    for directory in retained_roots for p in (root / directory).rglob("*") if p.is_file()}
 
-        before = retained_inventory()
+        before = retained_inventory(moved)
         _check(bool(before), "missing fixture workspace and checkpoint inventory")
         _check(remove_signed(moved, descriptor, 1, release, policy=policy, now=now)["phase"] == "COMMITTED",
                "signed retained removal failed")
@@ -212,17 +213,46 @@ def probe(engram, wheel_path, expected_wheel, openssl):
             _check("active signed generation" in str(exc), "removed generation was not checked")
         else:
             raise ValueError("a retired package was launchable")
-        _check(retained_inventory() == before, "removal changed workspace, checkpoint or recovery bytes")
+        _check(retained_inventory(moved) == before, "removal changed workspace, checkpoint or recovery bytes")
+        bundle = scratch / "offline package recovery.zip"
+        exported = export_retired_data(moved, descriptor, release, bundle, policy=policy, now=now)
+        unavailable = scratch / "source offline"
+        clean = scratch / "fresh 복구 설치"
+        clean.mkdir()
+        initialize_fixture(clean)
+        moved.rename(unavailable)
+        try:
+            _check(not moved.exists(), "original installation still resolves")
+            restored = restore_retired_data(clean, descriptor, release, bundle, exported["sha256"],
+                                            policy=policy, now=now)
+            _check(restored["files"] == exported["files"] == len(before)
+                   and retained_inventory(clean) == before, "fresh recovery changed the retained inventory")
+            _check(install_signed(clean, descriptor, 0, "runtime-a", release, policy=policy, now=now)["phase"]
+                   == "COMMITTED", "clean signed install did not commit")
+            _check(json.loads(launch_signed(clean, descriptor, release, exe, pin, policy=policy, now=now))
+                   ["relative_decrease_percent"] == "25", "clean signed application failed")
+            clean_live = clean / retained_roots[0]
+            with source_cls.open(clean_live, DEFAULT_WORKSPACE) as source:
+                _check(source.latest(OPERATION) is None, "clean restore reactivated a retired source")
+            from contentflow.outbox_recovery import _state
+            with outbox_cls.open(clean_live / "outbox.sqlite3", DEFAULT_WORKSPACE) as outbox:
+                op = _state(outbox)["operations"][str(OPERATION)]
+                _check(op["state"] == "UNKNOWN" and op["upper_minor"] == 70,
+                       "clean restore changed pending effect or reservation")
+        finally:
+            unavailable.rename(moved)
         _check(install_signed(moved, descriptor, 2, "runtime-a", release, policy=policy, now=now,
                               reuse_retained=True)["phase"] == "COMMITTED", "retained reinstall failed")
         _check(json.loads(launch_signed(moved, descriptor, release, exe, pin, policy=policy, now=now))
                ["relative_decrease_percent"] == "25", "reinstalled wheel did not run")
-        _check(retained_inventory() == before, "reinstall changed workspace, checkpoint or recovery bytes")
+        _check(retained_inventory(moved) == before, "reinstall changed workspace, checkpoint or recovery bytes")
         _check(not (moved / "AI").exists(), "ContentFlow depended on an AI slot")
         return {"wheel_sha256": expected_wheel, "release_sha256": release.manifest_sha256,
                 "brief_percent": "25", "adapter": ["health", "checkpoint", "restore"],
                 "pending": "UNKNOWN", "rollback": "ROLLED_BACK", "root_move": "PASS",
-                "remove_reinstall": "PASS", "retained_file_count": len(before)}
+                "remove_reinstall": "PASS", "retained_file_count": len(before),
+                "clean_recovery": "PASS", "recovery_bundle_sha256": exported["sha256"],
+                "recovered_file_count": restored["files"], "recovered_pending_minor": 70}
 
 
 def main():

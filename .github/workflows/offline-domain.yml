@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: greatgc-flow/Engram
-          ref: 4dc66673e841b43c42f60ae9af5f35760e7629b2
+          ref: f9864dca8322ba2049bbbd470df56696ee31ce3f
           path: _paired-engram
           fetch-depth: 0
           persist-credentials: false
@@ -70,8 +70,14 @@ jobs:
           $wheel = @(Get-ChildItem -LiteralPath $wheelDir -Filter '*.whl')
           if ($wheel.Count -ne 1) { throw "Expected exactly one local ContentFlow wheel" }
           $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $wheel[0].FullName).Hash.ToLowerInvariant()
-          python -B tools/probe_signed_engram.py --engram _paired-engram --wheel $wheel[0].FullName --wheel-sha256 $digest --openssl $openssl
-          exit $LASTEXITCODE
+          $output = @(python -B tools/probe_signed_engram.py --engram _paired-engram --wheel $wheel[0].FullName --wheel-sha256 $digest --openssl $openssl)
+          $output | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = $output[-1] | ConvertFrom-Json
+          if ($result.clean_recovery -ne 'PASS' -or $result.recovered_file_count -lt 1 -or
+              $result.recovered_pending_minor -ne 70 -or $result.recovery_bundle_sha256 -notmatch '^[a-f0-9]{64}$') {
+            throw 'A verified clean recovery receipt is required'
+          }
       - name: Rebuild the signed ContentFlow environment on a different Windows volume as a standard user
         shell: pwsh
         env:
