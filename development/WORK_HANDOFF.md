@@ -55,3 +55,37 @@ All 21 development unittest methods passed in the network-isolated Linux run, in
 WP1 advanced independently to a7f76db in draft Engram #146 while this work ran. Runs 46042050493 and 46042050496 passed on that exact head. The provider now verifies publisher artifacts and joins scoped consumer evidence. The reviewed delta has no change to python_registry.publish or env_ops. Joining that provider into install/update remains gated on WP2/3 and coordinated recovery.
 
 **Next independent REDs.** ContentFlow: introduce a durable source/asset commit with a missing object, corrupt digest and interrupted same-filesystem placement. Follow with verified checkpoint restore and source deletion replay. Connect domain policy and real media QC to the versioned export DTO before enabling a general export command. Engram: distinguish an owned retained tombstone from foreign, partial and corrupt registries using installation identity, and keep all ambiguous launches fenced. Follow with deterministic revision-bound plans, then single-journal fake transactions for all three packages. Native managed installation and release need the documented separate evidence and authority.
+
+## Current checkpoint — 2026-11-29
+
+- The owner approved colocating the independent `ai` package source with ContentFlow. See [package boundaries and source layout](../development/PACKAGE_BOUNDARIES.md). The planned AI build root is `packs/ai/`. No runnable AI vendor implementation was found in the current Engram integration source. The runtime and release path remain open.
+- ContentFlow [draft #1](https://github.com/greatgc-flow/ContentFlow/pull/1) at `d635b34e6e40a99f2a78d88f667e01d54f7ea1c7` passed [Windows signed patch and retained recovery](https://github.com/greatgc-flow/ContentFlow/actions/runs/46257655001/job/141329862769). Engram's corrected [integration #175](https://github.com/greatgc-flow/Engram/pull/175) at `70eb4c7406f0a4d03ce7dd038fac57094f40adfc` passed full native CI.
+- A local composition of that ContentFlow head and [OCR draft #2](https://github.com/greatgc-flow/ContentFlow/pull/2) at `32fbe3af541b421bd419be6d703c4ced185e9d58` merged cleanly and passed `python -B -m unittest discover -s tests -q` with 56 tests. The independent OCR PR can be replayed on the eventual adopted base.
+- Before shipping, qualify standalone AI and ContentFlow installations independently and a managed pairing with the exact Engram catalog. Keep manifests and artifacts separated by package ID. Treat native Windows OCR and project review persistence as independent open verification items.
+
+## Component transfer checkpoint
+
+- Work branch `feat/pack-component-ownership` composes the colocated layout
+  with the independent OCR change from #2. It preserves the public OCR actions
+  and the Engram package adapter wire contract.
+- `packs/ai/` is an independent qualification wheel. The Hindsight dependency
+  closure and provider smoke now have their working source there. The imported
+  lock matches the historical Engram WP0 receipt byte for byte. Engram's
+  historical fixture stays available at the exact evidence commit.
+- The next checkpoint adds ContentFlow CPU transcription and rule-based speech
+  with explicit pinned inputs and results pending review. Shared runtime
+  provisioning, relocation and device observation stay in Engram.
+
+## Standalone media checkpoint
+
+- ContentFlow implements selected-page OCR, whisper.cpp STT and eSpeak NG TTS.
+  Read [the working component map](../development/PACKAGE_BOUNDARIES.md) and
+  [speech receipts and limits](MEDIA_SPEECH.md). Review actions remain local and
+  separate from package lifecycle.
+- Local suite passed 61 tests. A Linux socket-denied real CLI test produced two
+  byte-identical Korean speech samples compared with prior canaries. The two
+  tiny-model STT samples produced valid timings and poor Korean recognition.
+- The first hosted run passed Linux and the native signed pair; its Windows
+  domain job exposed CRLF conversion of the historical Hindsight lock. A
+  path-specific Git attribute preserves its original bytes. The new AI package
+  probe still needs a native Windows qualification of its moved entrypoint.

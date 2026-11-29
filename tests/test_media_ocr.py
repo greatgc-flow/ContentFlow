@@ -86,7 +86,7 @@ class MediaOcrTests(unittest.TestCase):
                         self.assertEqual(args[-2:], ["-l", "kor"])
                         self.assertEqual((cwd / "tessdata/kor.traineddata").read_bytes(), b"kor.traineddata")
                         (cwd / "ocr.txt").write_bytes(text.encode("utf-8"))
-                with patch.object(media.subprocess, "run", run):
+                with patch("subprocess.run", run):
                     code, output, _ = self.cli("ocr-page", *arguments)
                 self.assertEqual(code, 0)
                 result = json.loads(output)
@@ -96,7 +96,7 @@ class MediaOcrTests(unittest.TestCase):
                 self.assertEqual(len(calls), 2)
 
         Path(artifacts[4]).write_bytes(b"modified")
-        with patch.object(media.subprocess, "run") as run:
+        with patch("subprocess.run") as run:
             code, _, error = self.cli("ocr-page", *arguments)
             run.assert_not_called()
         self.assertEqual(code, 2)

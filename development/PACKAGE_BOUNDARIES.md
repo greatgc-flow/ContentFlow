@@ -35,3 +35,25 @@ The signed pairing exercises one exact ContentFlow patch through Engram's generi
 2. Introduce one opt-in media adapter at a time with local resource, language and output receipts. Domain selection and results belong to ContentFlow.
 3. Test the existing AI command and directory against the composed runtime and optional-package branches before moving any shared CLI routing.
 4. Qualify production signing, recovery and update approval on the composed branch. Keep each branch's existing exact CI receipt when recording the joint result.
+
+## Working component map
+
+| Capability | Canonical working owner | Implementation or next gate |
+| --- | --- | --- |
+| Native document extraction and inspection | MarkItDown GC | ContentFlow consumes the versioned PDF inspection and chooses pages for OCR. |
+| OCR, STT and TTS execution and review evidence | ContentFlow | `contentflow media`. OCR uses a selected PDF page. STT and TTS use explicit CPU tools and local verified inputs. |
+| Document, image, audio and video production, QC, approvals, project data and export | ContentFlow | The domain uses scoped SQLite, asset receipts and a CPU media feasibility probe. Advanced converters, GPU rendering and publication each require their own qualification. |
+| LLM endpoints and models, agent adapters, embeddings and reranking, Memory Bank, Knowledge Bank and local RAG | Local AI pack | `packs/ai/`. The first independent wheel qualifies the Hindsight dependency closure. Implement vendor and storage bindings here as their acceptance cases are met. |
+| Database service provision and shared interpreter or immutable tool provision | Engram | The host owns installation and exact runtime binding. The AI pack owns its database schema and domain configuration. ContentFlow owns its own workspace SQLite. |
+| Host resources, device identity, shared capacity and lifecycle | Engram | Device observation and shared admission are host contracts. Each workload pack owns its backend, model sizing and functional evidence. |
+| Existing `engram media` reports | Engram compatibility | The desktop command continues to render the existing inventory and exception report. It does no OCR, transcription or speech synthesis. |
+| Application activation, trusted catalog, updates, rollback and movement | Engram | Keep generic routing by package ID with exact artifacts and separate data inventories. ContentFlow and the AI pack use independent releases. |
+
+The boundary follows the operation's output and data ownership. A model used
+to turn audio into reviewable text is a ContentFlow adapter. A model used for
+general inference or knowledge retrieval belongs to the AI pack. Each package
+can run without the sibling package. Engine, model and voice checks remain
+independent of the user-facing workflow.
+
+See [standalone speech](../planning/MEDIA_SPEECH.md) and the
+[AI pack build and qualification](../packs/ai/README.md).

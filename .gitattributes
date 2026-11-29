@@ -1,3 +1,6 @@
 contentflow/fixtures/*.csv text eol=lf
 design/engram-package-platform-v0.3/contracts/*.json text eol=lf
 design/engram-package-platform-v0.3/fixtures/*.json text eol=lf
+
+# Preserve the byte-exact lock from the Windows Hindsight qualification.
+packs/ai/validation/windows-hindsight-cp314.lock.txt -text
