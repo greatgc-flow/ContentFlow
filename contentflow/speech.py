@@ -70,7 +70,10 @@ def _stt(args):
                   "--model", "model.bin", "--file", "source.wav", "--output-json", "--output-file", "result"],
                  root)
         raw = read(local_file(root / "result.json"), MAX_BYTES)
-    report = json.loads(raw, object_pairs_hook=_unique)
+    try:
+        report = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    except RecursionError as exc:
+        raise ValueError("Whisper result exceeds depth limit") from exc
     segments = _segments(report, args.language, duration)
     return {"schema_version": 1, "status": "PENDING_REVIEW" if segments else "NO_SPEECH_DETECTED",
             "provider": "whisper.cpp", "language": args.language, "duration_ms": duration,

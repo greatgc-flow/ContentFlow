@@ -89,6 +89,14 @@ class MediaSpeechTests(unittest.TestCase):
         self.assertEqual((code, result), (2, None))
         self.assertIn("16000", error)
 
+    def test_stt_reports_a_deep_vendor_result_as_invalid_input(self):
+        def recognize(_argv, *, cwd, **_options):
+            (cwd / "result.json").write_bytes(b"[" * 50000 + b"]" * 50000)
+        with patch("subprocess.run", recognize):
+            code, result, error = self.stt()
+        self.assertEqual((code, result), (2, None))
+        self.assertIn("Whisper result exceeds depth limit", error)
+
     def test_tts_binds_voice_and_writes_once_without_touching_text(self):
         code, voice, _ = self.cli("tts-data-digest", str(self.voices))
         self.assertEqual(code, 0)

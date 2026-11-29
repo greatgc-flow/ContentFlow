@@ -89,3 +89,16 @@ WP1 advanced independently to a7f76db in draft Engram #146 while this work ran. 
   domain job exposed CRLF conversion of the historical Hindsight lock. A
   path-specific Git attribute preserves its original bytes. The new AI package
   probe still needs a native Windows qualification of its moved entrypoint.
+
+The standalone builds installed into separate empty venvs and ran from outside
+the checkout. Each environment refused to import the sibling package. The
+paired Linux fixture exercised the ContentFlow wheel under socket denial and
+recovered 14 exact files with the UNKNOWN effect and 70-minor-unit reservation.
+The [Engram-side handoff](https://github.com/greatgc-flow/Engram/pull/177) records
+the shared-runtime and CLI compatibility boundary.
+
+Use the [component draft verification](https://github.com/greatgc-flow/ContentFlow/pull/4)
+for exact hosted run IDs and outcomes. The AI qualification job rebuilds the
+historical dependency closure and invokes the installed AI wheel under the
+Windows Basic User token. The baseline planning handoff remains byte-exact
+under the design audit. The active handoff is this file.
