@@ -118,7 +118,7 @@ jobs:
           $deadline = [DateTime]::UtcNow.AddMinutes(5)
           while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
           if (!(Test-Path -LiteralPath $done)) { throw 'No completed standard-user receipt' }
-          $output = Get-Content -LiteralPath $receipt
+          $output = @(Get-Content -LiteralPath $receipt)
           $output | Write-Output
           if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Standard-user native pair failed' }
           $result = $output[-1] | ConvertFrom-Json

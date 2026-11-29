@@ -19,10 +19,15 @@ ENV = "contentflow-cross-volume"
 ENV_REL = f"env/python-envs/contentflow/{ENV}"
 BASE_REL = f"env/python-versions/3.12/{BUILD}"
 APP = """
+from contextlib import redirect_stdout
 import ctypes
+from io import StringIO
+import json
 from pathlib import Path
 import sys
-assert not ctypes.windll.shell32.IsUserAnAdmin(), "signed child must run as a standard user"
+
+effective_admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+assert not effective_admin, "signed child must run as a standard user"
 # The signed fixture launches with -S. On CPython 3.12 the venv's
 # pyvenv.cfg and executable, rather than sys.prefix, identify that environment.
 prefix = Path(sys.executable).resolve().parents[1]
@@ -33,7 +38,14 @@ sys.path.insert(0, str(library))
 import contentflow
 assert Path(contentflow.__file__).resolve().is_relative_to(library)
 from contentflow.__main__ import main
-raise SystemExit(main(["brief", "preview", "--json"]))
+output = StringIO()
+with redirect_stdout(output):
+    exit_code = main(["brief", "preview", "--json"])
+if exit_code:
+    raise SystemExit(exit_code)
+receipt = json.loads(output.getvalue())
+receipt["effective_admin"] = effective_admin
+print(json.dumps(receipt))
 """
 
 
@@ -136,6 +148,7 @@ def probe(engram, wheel_path, wheel_sha, openssl):
             exe = root / ENV_REL / "Scripts/python.exe"
             data = json.loads(launch_signed(root, descriptor, admitted, exe, _digest(exe), policy=policy, now=now))
             _check(data["test_only"] and data["relative_decrease_percent"] == "25", "incorrect signed app result")
+            return require_standard_user(data.get("effective_admin"))
 
         def verify_rebuild(root, result):
             faults = [entry["error"] for entry in env_ops.read_journal(root) if "error" in entry]
@@ -162,13 +175,14 @@ def probe(engram, wheel_path, wheel_sha, openssl):
         _check(config.read_bytes() == prior_config, "missing wheel altered the stale environment")
         removed.rename(target / cached_wheel)
         verify_rebuild(target, repair_scope(target, "--apply", "--yes", verb="relocate"))
-        brief(target)
+        child_effective_admin = brief(target)
         previous, = (target / ENV_REL).parent.glob(f".{ENV}.previous-*")
         _check((previous / "pyvenv.cfg").read_bytes() == prior_config, "stale venv backup changed")
         _check(python_registry.registry_path(target).read_bytes() == registry_bytes, "Python registry bytes changed")
         _check(fingerprint(target / "ContentFlow") == fingerprint(preserved_source / "ContentFlow") == before,
                "signed program or workspace data changed")
-        return {"different_windows_volumes": True, "effective_admin": effective_admin, "signed_child_effective_admin": False,
+        return {"different_windows_volumes": True, "effective_admin": effective_admin,
+                "signed_child_effective_admin": child_effective_admin,
                 "wheel_sha256": wheel_sha, "runtime_lock_sha256": lock_digest,
                 "release_sha256": admitted.manifest_sha256, "retained_files": len(before), "brief_percent": "25",
                 "offline_rebuild": "PASS", "missing_wheel_blocked": True, "previous_environment_preserved": True}
