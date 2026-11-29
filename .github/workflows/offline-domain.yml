@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: greatgc-flow/Engram
-          ref: 591ec9cb2669e00d5cf50b5bfc5c2a8ac0d426a8
+          ref: 70d6c5d0bc1e3bb477a4905be3bdb2105ba92279
           path: _paired-engram
           fetch-depth: 0
           persist-credentials: false
@@ -74,7 +74,8 @@ jobs:
           $output | Write-Output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result = $output[-1] | ConvertFrom-Json
-          if ($result.clean_recovery -ne 'PASS' -or $result.recovered_file_count -lt 1 -or
+          if ($result.clean_recovery -ne 'PASS' -or $result.offline_patch_update -ne 'PASS' -or
+              $result.patch_plan_sha256 -notmatch '^[a-f0-9]{64}$' -or $result.recovered_file_count -lt 1 -or
               $result.recovered_pending_minor -ne 70 -or $result.recovery_bundle_sha256 -notmatch '^[a-f0-9]{64}$') {
             throw 'A verified clean recovery receipt is required'
           }
@@ -218,6 +219,7 @@ jobs:
             }
             $result = $output[-1] | ConvertFrom-Json
             if ($result.dedicated_standard_user -cne $true -or $result.clean_recovery -ne 'PASS' -or
+                $result.offline_patch_update -ne 'PASS' -or $result.patch_plan_sha256 -notmatch '^[a-f0-9]{64}$' -or
                 $result.recovered_file_count -ne 14 -or $result.recovered_pending_minor -ne 70) {
               throw 'Expected clean recovery evidence from the distinct Windows standard user'
             }

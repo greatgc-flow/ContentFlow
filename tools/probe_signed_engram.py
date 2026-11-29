@@ -61,7 +61,7 @@ def _signer(openssl, scratch):
     return public.read_bytes(), sign
 
 
-def _release(wheel, app, policy):
+def _release(wheel, app, policy, *, version=None):
     members = {"bin/app.py": app.encode(), "bin/adapter.py": _ADAPTER.encode(),
                "lib/contentflow.whl": wheel}
     temp = BytesIO()
@@ -70,6 +70,8 @@ def _release(wheel, app, policy):
             bundle.writestr(name, data)
     archive = temp.getvalue()
     manifest = json.loads((BASELINE / "fixtures/cf.release.json").read_bytes())
+    if version is not None:
+        manifest["version"] = version
     manifest.update(artifact_sha256=_bytes_digest(archive), artifact_bytes=len(archive),
                     expanded_bytes=sum(map(len, members.values())), runtime_lock_sha256=policy.runtime_lock_sha256,
                     sbom_sha256=policy.sbom_sha256, license_evidence_ref=policy.license_ref,
@@ -160,6 +162,7 @@ def probe(engram, wheel_path, expected_wheel, openssl, *, account_sid=None, runn
     from pack_catalog import load_fixtures
     from optional_pack_group import initialize_fixture, recover
     from optional_pack_recovery import export_retired_data, restore_retired_data
+    from optional_pack_updates import UpdateSource, apply_update, preview_updates
     from optional_pack_release import TrustPolicy, admit, install_signed, launch_adapter, launch_signed, remove_signed
     from core.env_ops import SimulatedCrash
 
@@ -297,6 +300,19 @@ def probe(engram, wheel_path, expected_wheel, openssl, *, account_sid=None, runn
         _check(json.loads(launch_signed(moved, descriptor, release, exe, pin, policy=policy, now=now))
                ["relative_decrease_percent"] == "25", "reinstalled wheel did not run")
         _check(retained_inventory(moved) == before, "reinstall changed workspace, checkpoint or recovery bytes")
+        patch_raw, patch_archive = _release(wheel, app + "\n# approved patch\n", policy, version="0.1.1")
+        patch = admit(descriptor, policy, patch_raw, sign(patch_raw), patch_archive,
+                      _bytes_digest(patch_raw), now)
+        source = UpdateSource(descriptor, release, patch, 1)
+        plan, = preview_updates(moved, (source,), now=now)
+        _check(plan["status"] == "READY", "the exact offline patch could not be planned")
+        patched = apply_update(moved, source, plan, approved_sha256=plan["plan_sha256"], now=now)
+        _check(patched["phase"] == "COMMITTED", "the approved offline patch did not commit")
+        status = json.loads(launch_signed(moved, descriptor, patch, exe, pin, policy=policy, now=now))
+        _check(status["relative_decrease_percent"] == "25", "the patched signed application did not run")
+        if account_sid is not None:
+            require_dedicated_account(status.get("identity", {}), account_sid, runner_sid)
+        _check(retained_inventory(moved) == before, "the approved patch changed retained data")
         _check(not (moved / "AI").exists(), "ContentFlow depended on an AI slot")
         return {"wheel_sha256": expected_wheel, "release_sha256": release.manifest_sha256,
                 "brief_percent": "25", "adapter": ["health", "checkpoint", "restore"],
@@ -304,7 +320,8 @@ def probe(engram, wheel_path, expected_wheel, openssl, *, account_sid=None, runn
                 "remove_reinstall": "PASS", "retained_file_count": len(before),
                 "clean_recovery": "PASS", "recovery_bundle_sha256": exported["sha256"],
                 "recovered_file_count": restored["files"], "recovered_pending_minor": 70,
-                "dedicated_standard_user": account_sid is not None}
+                "dedicated_standard_user": account_sid is not None,
+                "offline_patch_update": "PASS", "patch_plan_sha256": plan["plan_sha256"]}
 
 
 def main():
