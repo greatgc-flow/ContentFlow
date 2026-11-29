@@ -6,11 +6,11 @@ the Local AI package. They preserve the supplied sources and emit a versioned
 receipt containing the input and tool digests.
 
 ```sh
-contentflow media stt input.wav AUDIO_SHA256 --language ko \
+contentflow media transcribe input.wav --sha256 AUDIO_SHA256 --language ko \
   --engine /path/to/whisper-cli ENGINE_SHA256 --model /path/to/local.bin MODEL_SHA256
 
-contentflow media tts-data-digest /path/to/espeak-ng-data
-contentflow media tts narration.txt TEXT_SHA256 --language ko \
+contentflow media voice-digest /path/to/espeak-ng-data
+contentflow media synthesize narration.txt --sha256 TEXT_SHA256 --language ko \
   --engine /path/to/espeak-ng ENGINE_SHA256 \
   --voice-data /path/to/espeak-ng-data VOICE_DATA_SHA256 --output narration.wav
 ```

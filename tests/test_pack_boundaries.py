@@ -23,12 +23,12 @@ class PackageBoundaries(unittest.TestCase):
                          "dc3946211494370c7a456fc8d892bca571ef99d0061a5bb72eee894b56dc4a10")
 
     def test_ai_entrypoint_refuses_unqualified_runtime_before_vendor_import(self):
-        command = [sys.executable, "-B", "-m", "engram_ai", "hindsight-dependencies"]
-        base = "unused-base"
-        venv = "unused-venv"
-        child = subprocess.run([*command, "--base", base, "--venv", venv], cwd=AI,
-                               env=os.environ | {"PYTHONPATH": ""}, capture_output=True,
-                               text=True, timeout=10)
-        self.assertEqual(child.returncode, 2)
-        self.assertIn("Expected the pinned Windows", child.stderr)
-        self.assertEqual(child.stdout, "")
+        for args in (["hindsight", "check-dependencies"], ["hindsight-dependencies"]):
+            with self.subTest(args=args):
+                command = [sys.executable, "-B", "-m", "engram_ai", *args]
+                child = subprocess.run([*command, "--base", "unused-base", "--venv", "unused-venv"],
+                                       cwd=AI, env=os.environ | {"PYTHONPATH": ""}, capture_output=True,
+                                       text=True, timeout=10)
+                self.assertEqual(child.returncode, 2)
+                self.assertIn("Expected the pinned Windows", child.stderr)
+                self.assertEqual(child.stdout, "")

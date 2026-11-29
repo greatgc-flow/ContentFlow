@@ -106,6 +106,13 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(one["steps"][-1], "export")
             self.assertTrue(one["test_only"])
             self.assertEqual(one["workflow_digest"], json.loads(invoke().stdout)["workflow_digest"])
+            canonical = subprocess.run([sys.executable, "-B", "-m", "contentflow", "workflow", "plan",
+                                        str(WORKFLOW), "--json"], cwd=tmp, env=env, capture_output=True, text=True)
+            self.assertEqual(canonical.returncode, 0, canonical.stderr)
+            two = json.loads(canonical.stdout)
+            one.pop("request_id")
+            two.pop("request_id")
+            self.assertEqual(one, two)
             cmd.remove("--dry-run")
             self.assertEqual(invoke().returncode, 2)
             self.assertEqual(list(Path(tmp).iterdir()), [])

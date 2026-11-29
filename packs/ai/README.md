@@ -25,7 +25,7 @@ Run from this directory after building the local AI wheel.
 & $venvPython -m pip install --no-index --find-links $wheelhouse --only-binary ':all:' --no-deps --require-hashes -r validation/windows-hindsight-cp314.lock.txt
 & $venvPython -m pip install --no-index --no-deps $aiWheel
 & $venvPython -m pip check
-& $venvPython -I -m engram_ai hindsight-dependencies --base $baseDirectory --venv $venvDirectory
+& $venvPython -I -m engram_ai hindsight check-dependencies --base $baseDirectory --venv $venvDirectory
 ```
 
 The command checks runtime and environment identity, the installed distribution,

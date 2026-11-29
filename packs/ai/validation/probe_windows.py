@@ -57,7 +57,7 @@ def probe(args, root):
             "--only-binary", ":all:", "--no-deps", "--require-hashes", "--no-compile", "-r", REQUIREMENTS)
     command(executable, *pip, "install", "--no-index", "--no-deps", args.ai_wheel)
     command(executable, *pip, "check")
-    status = json.loads(command(executable, "-m", "engram_ai", "hindsight-dependencies",
+    status = json.loads(command(executable, "-m", "engram_ai", "hindsight", "check-dependencies",
                                 "--base", base, "--venv", venv))
     if status["status"] != "PASS" or footprint() != baseline:
         raise RuntimeError("The dependency check or sampled host footprint failed.")

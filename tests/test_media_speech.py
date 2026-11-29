@@ -68,7 +68,16 @@ class MediaSpeechTests(unittest.TestCase):
             (cwd / "result.json").write_bytes(json.dumps(result, ensure_ascii=False).encode())
         with patch("subprocess.run", recognize):
             code, result, _ = self.stt()
-        self.assertEqual(code, 0)
+            source, digest = self.pinned(self.source)
+            canonical_code, canonical, _ = self.cli(
+                "transcribe", source, "--sha256", digest, "--engine", *self.pinned(self.engine),
+                "--model", *self.pinned(self.model), "--language", "ko")
+            ambiguous_code, _, _ = self.cli(
+                "transcribe", source, digest, "--sha256", digest, "--engine", *self.pinned(self.engine),
+                "--model", *self.pinned(self.model), "--language", "ko")
+        self.assertEqual((code, canonical_code, ambiguous_code), (0, 0, 2))
+        self.assertEqual({k: v for k, v in result.items() if k != "request_id"},
+                         {k: v for k, v in canonical.items() if k != "request_id"})
         self.assertEqual(result["status"], "PENDING_REVIEW")
         self.assertEqual(result["segments"], [{"start_ms": 0, "end_ms": 980, "text": "한국어 시험"}])
         self.assertEqual(result["source_sha256"], self.pinned(self.source)[1])
@@ -101,6 +110,7 @@ class MediaSpeechTests(unittest.TestCase):
         code, voice, _ = self.cli("tts-data-digest", str(self.voices))
         self.assertEqual(code, 0)
         digest = voice["voice_data_sha256"]
+        self.assertEqual(self.cli("voice-digest", str(self.voices))[1]["voice_data_sha256"], digest)
         def speak(argv, *, cwd, **options):
             self.assertEqual(options["input"], self.text.read_bytes())
             self.assertEqual((cwd / "espeak-ng-data/ko_dict").read_bytes(), b"fake voice")
@@ -118,6 +128,16 @@ class MediaSpeechTests(unittest.TestCase):
             engine.assert_not_called()
         self.assertEqual((code, result), (2, None))
         self.assertEqual(self.out.read_bytes(), original)
+        self.out.unlink()
+        source, text_sha = self.pinned(self.text)
+        with patch("subprocess.run", speak):
+            code, canonical, _ = self.cli(
+                "synthesize", source, "--sha256", text_sha, "--engine", *self.pinned(self.engine),
+                "--voice-data", str(self.voices), digest, "--language", "ko", "--output", str(self.out))
+        self.assertEqual(code, 0)
+        result_sha = sha256(original).hexdigest()
+        self.assertEqual(canonical["audio_sha256"], result_sha)
+        self.assertEqual(sha256(self.out.read_bytes()).hexdigest(), result_sha)
         self.out.unlink()
         (self.voices / "ko_dict").write_bytes(b"changed")
         with patch("subprocess.run") as engine:

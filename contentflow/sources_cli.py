@@ -7,24 +7,37 @@ from .sources import SourceLedger, checkpoint_sources, restore_sources
 
 
 def register(parser):
-    actions = parser.add_subparsers(dest="source_action", required=True)
-    for action in ("init", "record", "retire", "checkpoint", "restore"):
-        command = actions.add_parser(action)
-        command.add_argument("root", type=Path)
-        command.add_argument("--workspace-id", type=UUID, required=True)
+    actions = parser.add_subparsers(dest="source_action", required=True, metavar="ACTION")
+    summaries = {
+        "init": "create an empty source ledger",
+        "record": "record a source revision and its rights",
+        "retire": "mark a source revision as retired",
+        "checkpoint": "write a checkpoint of eligible source records",
+        "restore": "restore eligible records using current ledger policy",
+    }
+    for action, summary in summaries.items():
+        command = actions.add_parser(action, help=summary, description=summary.capitalize() + ".")
+        command.add_argument("root", type=Path, metavar="DIR",
+                             help="new ledger directory" if action == "init" else "current source ledger directory")
+        command.add_argument("--workspace-id", type=UUID, required=True, help="workspace UUID of the source ledger")
         if action in ("record", "retire"):
-            command.add_argument("source", type=UUID)
-            command.add_argument("--expected", type=int, required=True)
+            command.add_argument("source", type=UUID, metavar="SOURCE_ID", help="source UUID")
+            command.add_argument("--expected", type=int, required=True,
+                                 help="expected current revision (0 for a new source)" if action == "record"
+                                 else "expected current revision")
         if action == "record":
-            command.add_argument("--sha256", required=True)
-            command.add_argument("--acquired-at", type=datetime.fromisoformat, required=True)
-            command.add_argument("--retain-until", type=datetime.fromisoformat, required=True)
-            command.add_argument("--license-ref", required=True)
-            command.add_argument("--allow-backup", action="store_true")
+            command.add_argument("--sha256", required=True, help="SHA-256 of the source bytes")
+            command.add_argument("--acquired-at", type=datetime.fromisoformat, required=True,
+                                 help="acquisition time in ISO 8601 UTC")
+            command.add_argument("--retain-until", type=datetime.fromisoformat, required=True,
+                                 help="retention deadline in ISO 8601 UTC")
+            command.add_argument("--license-ref", required=True, help="rights or license reference")
+            command.add_argument("--allow-backup", action="store_true", help="allow this source record in backups")
         if action == "restore":
-            command.add_argument("checkpoint", type=Path)
+            command.add_argument("checkpoint", type=Path, metavar="CHECKPOINT", help="existing source checkpoint")
         if action in ("checkpoint", "restore"):
-            command.add_argument("destination", type=Path)
+            command.add_argument("destination", type=Path, metavar="DEST",
+                                 help="new checkpoint directory" if action == "checkpoint" else "new ledger directory")
 
 
 def run(args):

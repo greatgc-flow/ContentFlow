@@ -76,18 +76,26 @@ def recognize_page(pdf, plan, page, renderer, engine, language_data):
 
 
 def register(parser):
-    actions = parser.add_subparsers(dest="media_action", required=True)
-    for action in ("ocr-plan", "ocr-page"):
-        command = actions.add_parser(action)
+    actions = parser.add_subparsers(dest="media_action", required=True, metavar="ACTION")
+    summaries = {
+        "ocr-plan": "list pages that need OCR based on a PDF inspection",
+        "ocr-page": "recognize one eligible PDF page and return unreviewed text",
+    }
+    for action, summary in summaries.items():
+        command = actions.add_parser(action, help=summary, description=summary.capitalize() + ".")
         command.set_defaults(media_handler=_run_ocr)
-        command.add_argument("source", type=Path)
-        command.add_argument("--inspection", type=Path, required=True)
-        command.add_argument("--sha256", required=True)
+        command.add_argument("source", type=Path, metavar="PDF", help="local PDF corresponding to the inspection")
+        command.add_argument("--inspection", type=Path, required=True, metavar="JSON",
+                             help="complete markitdown-gc PDF inspection report")
+        command.add_argument("--sha256", required=True, help="expected SHA-256 of the PDF")
         if action == "ocr-page":
-            command.add_argument("--page", type=int, required=True)
-            for option in ("renderer", "engine", "language-data"):
-                command.add_argument(f"--{option}", nargs=2, metavar=("FILE", "SHA256"), required=True)
-
+            command.add_argument("--page", type=int, required=True, help="one-based page number from the OCR plan")
+            command.add_argument("--renderer", nargs=2, metavar=("FILE", "SHA256"), required=True,
+                                 help="Poppler pdftoppm executable and its SHA-256")
+            command.add_argument("--engine", nargs=2, metavar=("FILE", "SHA256"), required=True,
+                                 help="Tesseract executable and its SHA-256")
+            command.add_argument("--language-data", nargs=2, metavar=("FILE", "SHA256"), required=True,
+                                 help="Tesseract language data and its SHA-256")
     speech.register(actions)
 
 

@@ -6,15 +6,29 @@ from .checkpoint import checkpoint, restore, verify
 
 
 def register(parser):
-    actions = parser.add_subparsers(dest="asset_action", required=True)
-    for action in ("init", "add", "checkpoint", "verify", "restore"):
-        command = actions.add_parser(action)
-        command.add_argument("root", type=Path)
+    actions = parser.add_subparsers(dest="asset_action", required=True, metavar="ACTION")
+    summaries = {
+        "init": "create an empty asset store",
+        "add": "copy a verified file into the asset store",
+        "checkpoint": "write a verified asset checkpoint",
+        "verify": "verify a checkpoint index and its asset bytes",
+        "restore": "restore a checkpoint into a new asset store",
+    }
+    for action, summary in summaries.items():
+        command = actions.add_parser(action, help=summary, description=summary.capitalize() + ".")
+        root_help = {
+            "init": "new asset store directory",
+            "verify": "existing checkpoint directory",
+            "restore": "existing checkpoint directory",
+        }
+        command.add_argument("root", type=Path, metavar="DIR",
+                             help=root_help.get(action, "existing asset store directory"))
         if action in ("checkpoint", "restore"):
-            command.add_argument("destination", type=Path)
+            command.add_argument("destination", type=Path, metavar="DEST",
+                                 help="new checkpoint directory" if action == "checkpoint" else "new asset store directory")
         if action == "add":
-            command.add_argument("source", type=Path)
-            command.add_argument("--sha256", required=True)
+            command.add_argument("source", type=Path, metavar="FILE", help="local file to copy")
+            command.add_argument("--sha256", required=True, help="expected SHA-256 of the source file")
 
 
 def run(args):

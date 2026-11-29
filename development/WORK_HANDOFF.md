@@ -8,7 +8,7 @@ Use CPython 3.12.14 from the checkout root. The standalone runtime has no third-
 
 ```sh
 python -B -m contentflow brief preview --json
-python -B -m contentflow run --workflow design/contentflow-v0.1/examples/workflow.example.json --dry-run --json
+python -B -m contentflow workflow plan design/contentflow-v0.1/examples/workflow.example.json --json
 python -B -m unittest discover -s tests -v
 python -B development/audit_design.py
 python -B tools/probe_cpu.py render /path/to/new-private-directory
@@ -87,8 +87,8 @@ WP1 advanced independently to a7f76db in draft Engram #146 while this work ran. 
   tiny-model STT samples produced valid timings and poor Korean recognition.
 - The first hosted run passed Linux and the native signed pair; its Windows
   domain job exposed CRLF conversion of the historical Hindsight lock. A
-  path-specific Git attribute preserves its original bytes. The new AI package
-  probe still needs a native Windows qualification of its moved entrypoint.
+  path-specific Git attribute preserves its original bytes. The moved AI wheel
+  later passed native Windows qualification in the component draft.
 
 The standalone builds installed into separate empty venvs and ran from outside
 the checkout. Each environment refused to import the sibling package. The
@@ -102,3 +102,14 @@ for exact hosted run IDs and outcomes. The AI qualification job rebuilds the
 historical dependency closure and invokes the installed AI wheel under the
 Windows Basic User token. The baseline planning handoff remains byte-exact
 under the design audit. The active handoff is this file.
+
+## CLI review checkpoint
+
+On `feat/cli-discovery`, the command help identifies action effects and file
+types for all ContentFlow groups. The [active command guide](CLI_REFERENCE.md)
+records canonical spellings and compatibility forms. The preferred workflow
+command is `workflow plan`. Media prefers `transcribe`, `synthesize` and
+`voice-digest` with explicit source `--sha256` for execution. The independent
+AI entry uses `hindsight check-dependencies`. Compatibility tests exercise
+the previous forms against the same handlers. Hosted receipts are recorded
+in the CLI review pull request.

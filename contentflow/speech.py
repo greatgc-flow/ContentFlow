@@ -1,4 +1,5 @@
 """Local CPU speech adapters with reviewable, content-addressed results."""
+from argparse import SUPPRESS
 from hashlib import sha256
 import io
 import json
@@ -57,7 +58,8 @@ def _segments(report, language, duration):
 
 
 def _stt(args):
-    _, source = pinned(args.source, 16000 * 2 * _MAX_DURATION + 65536)
+    source_sha256 = args.sha256 or args.legacy_sha256
+    _, source = pinned((args.source, source_sha256), 16000 * 2 * _MAX_DURATION + 65536)
     duration = _wave_duration(source, 16000)
     engine = pinned_executable(args.engine)
     _, model = pinned(args.model, _MAX_MODEL)
@@ -77,7 +79,7 @@ def _stt(args):
     segments = _segments(report, args.language, duration)
     return {"schema_version": 1, "status": "PENDING_REVIEW" if segments else "NO_SPEECH_DETECTED",
             "provider": "whisper.cpp", "language": args.language, "duration_ms": duration,
-            "source_sha256": args.source[1], "engine_sha256": args.engine[1],
+            "source_sha256": source_sha256, "engine_sha256": args.engine[1],
             "model_sha256": args.model[1], "segments": segments}
 
 
@@ -117,7 +119,8 @@ def _tts(args):
         raise ValueError("expected a new .wav in an existing local directory")
     if output.exists():
         raise ValueError("output already exists")
-    _, text = pinned(args.source, 16384)
+    text_sha256 = args.sha256 or args.legacy_sha256
+    _, text = pinned((args.source, text_sha256), 16384)
     if not text.decode("utf-8").strip() or b"\0" in text:
         raise ValueError("expected nonempty UTF-8 narration text")
     engine = pinned_executable(args.engine)
@@ -140,21 +143,32 @@ def _tts(args):
             os.link(candidate, output)
     return {"schema_version": 1, "status": "PENDING_REVIEW", "provider": "espeak-ng",
             "language": args.language, "duration_ms": duration, "audio_sha256": sha256(data).hexdigest(),
-            "text_sha256": args.source[1], "engine_sha256": args.engine[1], "voice_data_sha256": expected}
+            "text_sha256": text_sha256, "engine_sha256": args.engine[1], "voice_data_sha256": expected}
 
 
 def register(actions):
-    stt = actions.add_parser("stt", help="transcribe a reviewed local PCM WAV with whisper.cpp")
-    tts = actions.add_parser("tts", help="synthesize a local review WAV with eSpeak NG")
-    for command in (stt, tts):
-        command.add_argument("source", nargs=2, metavar=("FILE", "SHA256"))
-        command.add_argument("--engine", nargs=2, metavar=("FILE", "SHA256"), required=True)
-        command.add_argument("--language", choices=_LANGUAGES, required=True)
-    stt.add_argument("--model", nargs=2, metavar=("FILE", "SHA256"), required=True)
-    stt.set_defaults(media_handler=_stt)
-    tts.add_argument("--voice-data", nargs=2, metavar=("DIRECTORY", "SHA256"), required=True)
-    tts.add_argument("--output", type=Path, required=True)
-    tts.set_defaults(media_handler=_tts)
-    digest = actions.add_parser("tts-data-digest", help="fingerprint a local eSpeak NG data directory")
-    digest.add_argument("directory", type=Path)
+    transcribe = actions.add_parser("transcribe", aliases=["stt"],
+                                    help="transcribe a local PCM WAV with whisper.cpp")
+    synthesize = actions.add_parser("synthesize", aliases=["tts"],
+                                    help="create a local narration preview with eSpeak NG")
+    transcribe.add_argument("source", type=Path, metavar="WAV", help="mono 16-bit PCM WAV at 16 kHz")
+    synthesize.add_argument("source", type=Path, metavar="TEXT", help="UTF-8 narration text file")
+    for command in (transcribe, synthesize):
+        hashes = command.add_mutually_exclusive_group(required=True)
+        hashes.add_argument("legacy_sha256", nargs="?", help=SUPPRESS)
+        hashes.add_argument("--sha256", help="expected source SHA-256 (required unless supplied after the input file)")
+        command.add_argument("--engine", nargs=2, metavar=("FILE", "SHA256"), required=True,
+                             help="local executable and its SHA-256")
+        command.add_argument("--language", choices=_LANGUAGES, required=True, help="audio or narration language")
+    transcribe.add_argument("--model", nargs=2, metavar=("FILE", "SHA256"), required=True,
+                            help="local Whisper model and its SHA-256")
+    transcribe.set_defaults(media_handler=_stt)
+    synthesize.add_argument("--voice-data", nargs=2, metavar=("DIR", "SHA256"), required=True,
+                            help="eSpeak NG data directory and its voice-digest result")
+    synthesize.add_argument("--output", type=Path, metavar="WAV", required=True,
+                            help="new .wav path for the review preview")
+    synthesize.set_defaults(media_handler=_tts)
+    digest = actions.add_parser("voice-digest", aliases=["tts-data-digest"],
+                                help="fingerprint a local eSpeak NG data directory")
+    digest.add_argument("directory", type=Path, metavar="DIR", help="local espeak-ng-data directory")
     digest.set_defaults(media_handler=_voice_digest)
