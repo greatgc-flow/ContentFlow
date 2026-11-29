@@ -8,3 +8,16 @@ Read README, AGENTS.md, design/INTEGRATION_DELTA.md, both preserved design snaps
 - ContentFlow [draft #1](https://github.com/greatgc-flow/ContentFlow/pull/1) at `d635b34e6e40a99f2a78d88f667e01d54f7ea1c7` passed [Windows signed patch and retained recovery](https://github.com/greatgc-flow/ContentFlow/actions/runs/46257655001/job/141329862769). Engram's corrected [integration #175](https://github.com/greatgc-flow/Engram/pull/175) at `70eb4c7406f0a4d03ce7dd038fac57094f40adfc` passed full native CI.
 - A local composition of that ContentFlow head and [OCR draft #2](https://github.com/greatgc-flow/ContentFlow/pull/2) at `32fbe3af541b421bd419be6d703c4ced185e9d58` merged cleanly and passed `python -B -m unittest discover -s tests -q` with 56 tests. The independent OCR PR can be replayed on the eventual adopted base.
 - Before shipping, qualify standalone AI and ContentFlow installations independently and a managed pairing with the exact Engram catalog. Keep manifests and artifacts separated by package ID. Treat native Windows OCR and project review persistence as independent open verification items.
+
+## Component transfer checkpoint
+
+- Work branch `feat/pack-component-ownership` composes the colocated layout
+  with the independent OCR change from #2. It preserves the public OCR actions
+  and the Engram package adapter wire contract.
+- `packs/ai/` is an independent qualification wheel. The Hindsight dependency
+  closure and provider smoke now have their working source there. The imported
+  lock matches the historical Engram WP0 receipt byte for byte. Engram's
+  historical fixture stays available at the exact evidence commit.
+- The next checkpoint adds ContentFlow CPU transcription and rule-based speech
+  with explicit pinned inputs and results pending review. Shared runtime
+  provisioning, relocation and device observation stay in Engram.
