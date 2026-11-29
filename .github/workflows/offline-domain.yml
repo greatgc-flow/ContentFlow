@@ -72,7 +72,7 @@ jobs:
           $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $wheel[0].FullName).Hash.ToLowerInvariant()
           python -B tools/probe_signed_engram.py --engram _paired-engram --wheel $wheel[0].FullName --wheel-sha256 $digest --openssl $openssl
           exit $LASTEXITCODE
-      - name: Rebuild the signed ContentFlow environment on a different Windows volume
+      - name: Rebuild the signed ContentFlow environment on a different Windows volume as a standard user
         shell: pwsh
         env:
           PIP_NO_INDEX: "1"
@@ -100,5 +100,29 @@ jobs:
           $wheel = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'contentflow-pair-wheel') -Filter '*.whl')
           if ($wheel.Count -ne 1) { throw 'Expected the same single signed-pair wheel' }
           $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $wheel[0].FullName).Hash.ToLowerInvariant()
-          python -B tools/probe_managed_move.py --engram $stage --wheel $wheel[0].FullName --wheel-sha256 $digest --openssl $openssl
-          exit $LASTEXITCODE
+          $python = (Get-Command python.exe).Source
+          $probe = (Resolve-Path tools/probe_managed_move.py).Path
+          $receipt = Join-Path $stage 'contentflow-receipt.txt'
+          $done = Join-Path $stage 'contentflow-exit.txt'
+          $batch = Join-Path $stage 'contentflow-basic-user.cmd'
+          @(
+            '@echo off'
+            ('"{0}" -B "{1}" --engram "{2}" --wheel "{3}" --wheel-sha256 "{4}" --openssl "{5}" > "{6}" 2>&1' -f $python,$probe,$stage,$wheel[0].FullName,$digest,$openssl,$receipt)
+            'set "PROBE_EXIT=%ERRORLEVEL%"'
+            ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+            ('move /y "{0}.pending" "{0}" >nul' -f $done)
+            'exit /b %PROBE_EXIT%'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+          if ($LASTEXITCODE -ne 0) { throw 'Basic User launch failed' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(5)
+          while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (!(Test-Path -LiteralPath $done)) { throw 'No completed standard-user receipt' }
+          $output = Get-Content -LiteralPath $receipt
+          $output | Write-Output
+          if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Standard-user native pair failed' }
+          $result = $output[-1] | ConvertFrom-Json
+          if ($result.offline_rebuild -ne 'PASS' -or $result.different_windows_volumes -cne $true -or
+              $result.effective_admin -cne $false -or $result.signed_child_effective_admin -cne $false) {
+            throw 'Explicit non-admin proof from both processes is required'
+          }

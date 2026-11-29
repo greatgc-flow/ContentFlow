@@ -1,6 +1,7 @@
 """Rebuild a registered signed ContentFlow environment across native Windows volumes."""
 import argparse
 from contextlib import ExitStack
+import ctypes
 from datetime import datetime, timedelta, timezone
 from hashlib import file_digest, sha256
 import json
@@ -18,8 +19,10 @@ ENV = "contentflow-cross-volume"
 ENV_REL = f"env/python-envs/contentflow/{ENV}"
 BASE_REL = f"env/python-versions/3.12/{BUILD}"
 APP = """
+import ctypes
 from pathlib import Path
 import sys
+assert not ctypes.windll.shell32.IsUserAnAdmin(), "signed child must run as a standard user"
 # The signed fixture launches with -S. On CPython 3.12 the venv's
 # pyvenv.cfg and executable, rather than sys.prefix, identify that environment.
 prefix = Path(sys.executable).resolve().parents[1]
@@ -37,6 +40,11 @@ raise SystemExit(main(["brief", "preview", "--json"]))
 def _digest(path):
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
+
+
+def require_standard_user(effective_admin):
+    _check(effective_admin is False, "the paired probe requires explicit standard-user authority")
+    return effective_admin
 
 
 def fingerprint(root):
@@ -64,6 +72,7 @@ def _copy_base(destination):
 def probe(engram, wheel_path, wheel_sha, openssl):
     _check(sys.platform == "win32" and sys.version_info[:3] == (3, 12, 10),
            "The native paired fixture requires the reviewed Windows CPython 3.12.10 CI interpreter.")
+    effective_admin = require_standard_user(bool(ctypes.windll.shell32.IsUserAnAdmin()))
     for name, expected in _CONTRACTS.items():
         _check(_digest(BASELINE / "contracts" / f"{name}.schema.json") == expected, "fixture wire changed")
     sys.path.insert(0, str(engram / "tools/feasibility"))
@@ -159,7 +168,8 @@ def probe(engram, wheel_path, wheel_sha, openssl):
         _check(python_registry.registry_path(target).read_bytes() == registry_bytes, "Python registry bytes changed")
         _check(fingerprint(target / "ContentFlow") == fingerprint(preserved_source / "ContentFlow") == before,
                "signed program or workspace data changed")
-        return {"different_windows_volumes": True, "wheel_sha256": wheel_sha, "runtime_lock_sha256": lock_digest,
+        return {"different_windows_volumes": True, "effective_admin": effective_admin, "signed_child_effective_admin": False,
+                "wheel_sha256": wheel_sha, "runtime_lock_sha256": lock_digest,
                 "release_sha256": admitted.manifest_sha256, "retained_files": len(before), "brief_percent": "25",
                 "offline_rebuild": "PASS", "missing_wheel_blocked": True, "previous_environment_preserved": True}
 
