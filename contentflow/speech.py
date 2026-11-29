@@ -57,8 +57,12 @@ def _segments(report, language, duration):
     return segments
 
 
+def _source_hash(args):
+    return args.sha256 if args.sha256 is not None else args.legacy_sha256
+
+
 def _stt(args):
-    source_sha256 = args.sha256 or args.legacy_sha256
+    source_sha256 = _source_hash(args)
     _, source = pinned((args.source, source_sha256), 16000 * 2 * _MAX_DURATION + 65536)
     duration = _wave_duration(source, 16000)
     engine = pinned_executable(args.engine)
@@ -119,7 +123,7 @@ def _tts(args):
         raise ValueError("expected a new .wav in an existing local directory")
     if output.exists():
         raise ValueError("output already exists")
-    text_sha256 = args.sha256 or args.legacy_sha256
+    text_sha256 = _source_hash(args)
     _, text = pinned((args.source, text_sha256), 16384)
     if not text.decode("utf-8").strip() or b"\0" in text:
         raise ValueError("expected nonempty UTF-8 narration text")

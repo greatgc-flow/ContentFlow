@@ -82,7 +82,7 @@ def register(parser):
         "ocr-page": "recognize one eligible PDF page and return unreviewed text",
     }
     for action, summary in summaries.items():
-        command = actions.add_parser(action, help=summary, description=summary.capitalize() + ".")
+        command = actions.add_parser(action, help=summary, description=summary[0].upper() + summary[1:] + ".")
         command.set_defaults(media_handler=_run_ocr)
         command.add_argument("source", type=Path, metavar="PDF", help="local PDF corresponding to the inspection")
         command.add_argument("--inspection", type=Path, required=True, metavar="JSON",

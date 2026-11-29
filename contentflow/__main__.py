@@ -24,7 +24,7 @@ def main(argv=None):
     sources_cli.register(commands.add_parser("sources", help="record source rights, revisions and retention"))
     outbox_cli.register(commands.add_parser("outbox", help="checkpoint and review local delivery state"))
     workspace_cli.register(commands.add_parser("workspace", help="checkpoint or review combined workspace recovery"))
-    media.register(commands.add_parser("media", help="plan OCR, recognize a page, transcribe audio or synthesize speech"))
+    media.register(commands.add_parser("media", help="run local OCR and speech tools"))
 
     workflow = commands.add_parser("workflow", help="validate a workflow and show its step order")
     workflow_plan = workflow.add_subparsers(required=True, metavar="ACTION").add_parser(

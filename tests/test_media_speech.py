@@ -82,6 +82,13 @@ class MediaSpeechTests(unittest.TestCase):
         self.assertEqual(result["segments"], [{"start_ms": 0, "end_ms": 980, "text": "한국어 시험"}])
         self.assertEqual(result["source_sha256"], self.pinned(self.source)[1])
 
+    def test_empty_named_hash_is_an_input_error(self):
+        code, receipt, error = self.cli(
+            "transcribe", str(self.source), "--sha256", "", "--engine", *self.pinned(self.engine),
+            "--model", *self.pinned(self.model), "--language", "ko")
+        self.assertEqual((code, receipt), (2, None))
+        self.assertIn("SHA-256", error)
+
     def test_stt_rejects_bad_timestamps_and_nonconforming_audio(self):
         def recognize(_argv, *, cwd, **_options):
             result = {"result": {"language": "ko"}, "transcription": [
