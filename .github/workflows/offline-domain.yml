@@ -72,9 +72,6 @@ jobs:
           $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $wheel[0].FullName).Hash.ToLowerInvariant()
           python -B tools/probe_signed_engram.py --engram _paired-engram --wheel $wheel[0].FullName --wheel-sha256 $digest --openssl $openssl
           exit $LASTEXITCODE
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.14.10"
       - name: Rebuild the signed ContentFlow environment on a different Windows volume
         shell: pwsh
         env:

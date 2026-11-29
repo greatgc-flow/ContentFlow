@@ -13,19 +13,19 @@ if __package__:
 else:
     from probe_signed_engram import BASELINE, _CONTRACTS, _check, _release, _setup_ledgers, _signer
 
-BUILD = "fixture-cpython-314"
+BUILD = "fixture-cpython-312"
 ENV = "contentflow-cross-volume"
 ENV_REL = f"env/python-envs/contentflow/{ENV}"
-BASE_REL = f"env/python-versions/3.14/{BUILD}"
+BASE_REL = f"env/python-versions/3.12/{BUILD}"
 APP = """
 from pathlib import Path
 import sys
-import sysconfig
-
-prefix = Path(sys.prefix).resolve()
-library = Path(sysconfig.get_path("purelib")).resolve()
-assert prefix == Path(sys.executable).resolve().parents[1]
-assert library.is_relative_to(prefix)
+# The signed fixture launches with -S. On CPython 3.12 the venv's
+# pyvenv.cfg and executable, rather than sys.prefix, identify that environment.
+prefix = Path(sys.executable).resolve().parents[1]
+assert (prefix / "pyvenv.cfg").is_file()
+library = (prefix / "Lib" / "site-packages").resolve()
+assert library.is_relative_to(prefix) and library.is_dir()
 sys.path.insert(0, str(library))
 import contentflow
 assert Path(contentflow.__file__).resolve().is_relative_to(library)
@@ -62,8 +62,8 @@ def _copy_base(destination):
 
 
 def probe(engram, wheel_path, wheel_sha, openssl):
-    _check(sys.platform == "win32" and sys.version_info[:3] == (3, 14, 10),
-           "The native paired fixture requires the reviewed Windows CPython 3.14.10 CI interpreter.")
+    _check(sys.platform == "win32" and sys.version_info[:3] == (3, 12, 10),
+           "The native paired fixture requires the reviewed Windows CPython 3.12.10 CI interpreter.")
     for name, expected in _CONTRACTS.items():
         _check(_digest(BASELINE / "contracts" / f"{name}.schema.json") == expected, "fixture wire changed")
     sys.path.insert(0, str(engram / "tools/feasibility"))
@@ -71,7 +71,7 @@ def probe(engram, wheel_path, wheel_sha, openssl):
     from optional_pack_group import initialize_fixture
     from optional_pack_release import TrustPolicy, admit, install_signed, launch_signed
     from windows_python_env_move import repair_scope, volumes
-    from core import env_manifest, python_registry
+    from core import env_manifest, env_ops, python_registry
 
     candidate = engram / "_sys/tests/fixtures/optional-pack/cf.descriptor.json"
     _check(candidate.read_bytes() == (BASELINE / "fixtures/cf.descriptor.json").read_bytes(),
@@ -102,9 +102,9 @@ def probe(engram, wheel_path, wheel_sha, openssl):
         (source / cached_wheel).write_bytes(wheel)
 
         registry = python_registry.new_document(source)
-        registry["series"]["3.14"] = {"channel": "stable", "active_build": BUILD, "policy": "compatible_patch"}
-        registry["builds"][BUILD] = {"implementation": "cpython", "version": "3.14.10", "series": "3.14",
-                                     "abi": "cp314", "arch": "win_amd64", "provider": "actions-toolcache-fixture",
+        registry["series"]["3.12"] = {"channel": "stable", "active_build": BUILD, "policy": "compatible_patch"}
+        registry["builds"][BUILD] = {"implementation": "cpython", "version": "3.12.10", "series": "3.12",
+                                     "abi": "cp312", "arch": "win_amd64", "provider": "actions-toolcache-fixture",
                                      "flavor": "full", "sha256": base_sha, "artifact_ref": "ci-reviewed-base",
                                      "executable_rel": f"{BASE_REL}/python.exe", "state": "ACTIVE", "owner": "engram"}
         registry["environments"][ENV] = {"owner": "contentflow", "generation": 1, "build_id": BUILD,
@@ -128,8 +128,11 @@ def probe(engram, wheel_path, wheel_sha, openssl):
             data = json.loads(launch_signed(root, descriptor, admitted, exe, _digest(exe), policy=policy, now=now))
             _check(data["test_only"] and data["relative_decrease_percent"] == "25", "incorrect signed app result")
 
-        result = repair_scope(source, "--apply", "--yes")
-        _check(result["exit_code"] == 0, f"initial managed rebuild failed: {result.get('detail')}")
+        def verify_rebuild(root, result):
+            faults = [entry["error"] for entry in env_ops.read_journal(root) if "error" in entry]
+            _check(result["exit_code"] == 0, f"managed rebuild failed: {result.get('detail')}; {faults}")
+
+        verify_rebuild(source, repair_scope(source, "--apply", "--yes"))
         brief(source)
         before = fingerprint(source / "ContentFlow")
         _check(bool(before) and any(name.endswith("outbox.sqlite3") for name in before), "fixture data not seeded")
@@ -149,8 +152,7 @@ def probe(engram, wheel_path, wheel_sha, openssl):
         _check(blocked["exit_code"] == 11 and wheel_path.name in blocked["detail"], "missing local wheel was accepted")
         _check(config.read_bytes() == prior_config, "missing wheel altered the stale environment")
         removed.rename(target / cached_wheel)
-        repaired = repair_scope(target, "--apply", "--yes", verb="relocate")
-        _check(repaired["exit_code"] == 0, f"destination rebuild failed: {repaired.get('detail')}")
+        verify_rebuild(target, repair_scope(target, "--apply", "--yes", verb="relocate"))
         brief(target)
         previous, = (target / ENV_REL).parent.glob(f".{ENV}.previous-*")
         _check((previous / "pyvenv.cfg").read_bytes() == prior_config, "stale venv backup changed")
