@@ -146,7 +146,6 @@ jobs:
           New-Item -ItemType Directory -Path $inputRoot, $out | Out-Null
           $secure = ConvertTo-SecureString $password -AsPlainText -Force
           $created = $false
-          $registered = $false
           try {
             $user = New-LocalUser -Name $name -Password $secure
             $created = $true
@@ -183,49 +182,45 @@ jobs:
               $openssl = Join-Path $gitRoot 'usr/bin/openssl.exe'
             }
             $probe = Join-Path $inputRoot 'tools/probe_signed_engram.py'
-            $batch = Join-Path $inputRoot 'run.cmd'
-            $receipt = Join-Path $out 'receipt.txt'
-            $done = Join-Path $out 'exit.txt'
-            @(
-              '@echo off'
-              ('set "TEMP={0}"' -f $out)
-              ('set "TMP={0}"' -f $out)
-              'set "PIP_NO_INDEX=1"'
-              ('"{0}" -B -X utf8 "{1}" --engram "{2}" --wheel "{3}" --wheel-sha256 "{4}" --openssl "{5}" --account-sid "{6}" --runner-sid "{7}" > "{8}" 2>&1' -f $python,$probe,$engram,$localWheel,$digest,$openssl,$accountSid,$runnerSid,$receipt)
-              'set "PROBE_EXIT=%ERRORLEVEL%"'
-              ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
-              ('move /y "{0}.pending" "{0}" >nul' -f $done)
-              'exit /b %PROBE_EXIT%'
-            ) | Set-Content -LiteralPath $batch -Encoding ascii
             & icacls.exe $root /grant ('*{0}:(OI)(CI)RX' -f $accountSid) | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant access to the fixture inputs' }
             & icacls.exe $out /grant ('*{0}:(OI)(CI)M' -f $accountSid) | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant access to the fixture output' }
-            $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument ('/d /c ""{0}""' -f $batch) -WorkingDirectory $inputRoot
-            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) -AllowStartIfOnBatteries
-            Register-ScheduledTask -TaskName $name -User "$env:COMPUTERNAME\$name" -Password $password -RunLevel Limited -Action $action -Settings $settings | Out-Null
-            $registered = $true
-            Start-ScheduledTask -TaskName $name
-            $deadline = [DateTime]::UtcNow.AddMinutes(4)
-            while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
-            if (Test-Path -LiteralPath $receipt) { $output = @(Get-Content -LiteralPath $receipt); $output | Write-Output }
-            if (!(Test-Path -LiteralPath $done)) {
-              $code = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
-              throw "Dedicated standard user produced no receipt (task result $code)"
+            $start = [Diagnostics.ProcessStartInfo]::new($python)
+            $start.UserName = $name
+            $start.Domain = $env:COMPUTERNAME
+            $start.Password = $secure
+            $start.WorkingDirectory = $inputRoot
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['TEMP'] = $out
+            $start.Environment['TMP'] = $out
+            $start.Environment['PIP_NO_INDEX'] = '1'
+            $arguments = @('-B', '-X', 'utf8', $probe, '--engram', $engram, '--wheel', $localWheel,
+                           '--wheel-sha256', $digest, '--openssl', $openssl,
+                           '--account-sid', $accountSid, '--runner-sid', $runnerSid)
+            foreach ($arg in $arguments) { $start.ArgumentList.Add($arg) }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+              $stdout = $child.StandardOutput.ReadToEndAsync()
+              $stderr = $child.StandardError.ReadToEndAsync()
+              if (!$child.WaitForExit(120000)) { throw 'Dedicated user signed fixture timed out' }
+              $output = @($stdout.GetAwaiter().GetResult().Trim() -split '\r?\n')
+              $output | Write-Output
+              if ($child.ExitCode -ne 0) {
+                $stderr.GetAwaiter().GetResult() | Write-Output
+                throw "Dedicated user signed fixture failed (exit $($child.ExitCode))"
+              }
+            } finally {
+              if (!$child.HasExited) { $child.Kill($true); $child.WaitForExit() }
+              $child.Dispose()
             }
-            if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Dedicated user signed fixture failed' }
             $result = $output[-1] | ConvertFrom-Json
             if ($result.dedicated_standard_user -cne $true -or $result.clean_recovery -ne 'PASS' -or
                 $result.recovered_file_count -ne 14 -or $result.recovered_pending_minor -ne 70) {
               throw 'Expected clean recovery evidence from the distinct Windows standard user'
             }
           } finally {
-            try {
-              if ($registered) {
-                if ((Get-ScheduledTask -TaskName $name).State -eq 'Running') { Stop-ScheduledTask -TaskName $name }
-                Unregister-ScheduledTask -TaskName $name -Confirm:$false
-              }
-            } finally {
-              if ($created) { Remove-LocalUser -Name $name }
-            }
+            if ($created) { Remove-LocalUser -Name $name }
           }
