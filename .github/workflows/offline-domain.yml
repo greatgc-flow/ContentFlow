@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: greatgc-flow/Engram
-          ref: f9864dca8322ba2049bbbd470df56696ee31ce3f
+          ref: 8ae3ec4c0577a40b5a5f79fa4d41541a029db0ee
           path: _paired-engram
           fetch-depth: 0
           persist-credentials: false
