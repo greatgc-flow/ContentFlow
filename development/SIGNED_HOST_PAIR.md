@@ -34,3 +34,5 @@ The standard-user CI check launches the same native fixture with the Windows Bas
 ## Clean fixture recovery
 
 After signed retirement, the pair exports the closed fixture data to a sibling archive and temporarily moves the original installation out of its original path. A separately initialized root restores from the archive and the recorded SHA-256. Its source, checkpoint and recovery inventory must match the original file paths and digests. An independent install of the exact admitted wheel runs the brief again. The restored live source ledger must preserve the retirement, and the restored outbox must preserve the `UNKNOWN` effect and 70 minor-unit reservation. The fixture export covers selected data. The production uninstaller retains its refusal while optional package recovery state exists.
+
+The recovery probe uses the Engram recovery revision. The cross-volume probe keeps its separately reviewed Engram and WP3 tree pair. Changing the recovery pin initially exposed a merge conflict between the newer Engram CLI wiring and the older WP3 branch. CI now composes only the previously reviewed native move inputs for that step.

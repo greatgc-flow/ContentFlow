@@ -84,10 +84,11 @@ jobs:
           PIP_NO_INDEX: "1"
         run: |
           $ErrorActionPreference = 'Stop'
+          $moveHost = '4dc66673e841b43c42f60ae9af5f35760e7629b2'
           $wp3 = '3a7e492cb529c1f8d9136fbf3804d5f6f0331f99'
-          git -C _paired-engram fetch --no-tags origin $wp3
+          git -C _paired-engram fetch --no-tags origin $moveHost $wp3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tree = git -C _paired-engram merge-tree --write-tree HEAD $wp3
+          $tree = git -C _paired-engram merge-tree --write-tree $moveHost $wp3
           if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40}$') { throw 'Exact compatible Engram tree unavailable' }
           $stage = Join-Path $env:RUNNER_TEMP 'engram-cross-volume-tree'
           $archive = Join-Path $env:RUNNER_TEMP 'engram-cross-volume-tree.tar'
