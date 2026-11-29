@@ -5,10 +5,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.probe_managed_move import fingerprint, runtime_lock
+from tools.probe_managed_move import fingerprint, require_standard_user, runtime_lock
 
 
 class ManagedMoveProbeTests(unittest.TestCase):
+    def test_standard_user_proof_requires_explicit_non_admin_result(self):
+        self.assertIs(require_standard_user(False), False)
+        for result in (True, None, 0):
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, "standard-user"):
+                require_standard_user(result)
+
     def test_runtime_lock_pins_exact_wheel_bytes_and_base(self):
         wheel = Path("contentflow-0.1.0.dev0-py3-none-any.whl")
         raw = runtime_lock("a" * 64, wheel, b"exact wheel bytes")
