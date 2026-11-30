@@ -92,3 +92,12 @@ tested.
   approach is to rebuild the venvs.
 - The hosted Windows lane needs a push and a pull request. Its runner provides
   3.12.10 rather than 3.12.14.
+
+## Hosted Windows receipt
+
+[Windows portable install run 46399372974](https://github.com/greatgc-flow/ContentFlow/actions/runs/46399372974/job/141781527169)
+used CPython 3.12.10 on `windows-latest`. It reproduced both wheel
+digests from the local 3.12.14 run (`4863fc4d…bb53d` and
+`97b45225…bfe36e`) and the `REBUILD_REQUIRED_AND_PASSED` relocation
+outcome. On the same head, the domain, signed-pair, Hindsight, OCR and
+speech jobs also passed.
