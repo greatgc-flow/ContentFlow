@@ -1,0 +1,115 @@
+name: Native Windows OCR qualification
+
+on:
+  pull_request:
+    branches: [main, design/pre-tdd-v03]
+    paths:
+      - '.github/workflows/windows-native-ocr.yml'
+      - 'contentflow/media.py'
+      - 'contentflow/media_io.py'
+      - 'tools/probe_native_ocr.py'
+      - 'pyproject.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ocr:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+      - name: Verify and extract the pinned Windows tool bundles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'cf-native-ocr'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $poppler = Join-Path $stage 'poppler.zip'
+          $tesseract = Join-Path $stage 'tesseract.exe'
+          $downloads = @(
+            @{
+              Path = $poppler
+              Url = 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip'
+              Sha = '7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0'
+            },
+            @{
+              Path = $tesseract
+              Url = 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe'
+              Sha = 'bee9e3434bd94fd65387d9be28cd467a41f61b1275383b55b0f59a1331270ae4'
+            }
+          )
+          foreach ($bundle in $downloads) {
+            Invoke-WebRequest $bundle.Url -OutFile $bundle.Path -MaximumRetryCount 2 -RetryIntervalSec 3
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bundle.Path).Hash -ne $bundle.Sha) {
+              throw "Archive digest mismatch for $($bundle.Path)"
+            }
+            Write-Output "Verified bundle digest $($bundle.Sha)"
+          }
+          $renderRoot = Join-Path $stage 'poppler'
+          $ocrRoot = Join-Path $stage 'tesseract'
+          Expand-Archive -LiteralPath $poppler -DestinationPath $renderRoot
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          & $sevenZip x $tesseract "-o$ocrRoot" -y
+          if ($LASTEXITCODE -ne 0) { throw 'Tesseract archive extraction failed' }
+          function Find-ExactFile($Root, $Name) {
+            $files = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter $Name)
+            if ($files.Count -ne 1) { throw "Expected one $Name in the pinned bundle" }
+            return $files[0].FullName
+          }
+          "CF_OCR_STAGE=$stage" >> $env:GITHUB_ENV
+          "CF_OCR_RENDERER=$(Find-ExactFile $renderRoot 'pdftoppm.exe')" >> $env:GITHUB_ENV
+          "CF_OCR_ENGINE=$(Find-ExactFile $ocrRoot 'tesseract.exe')" >> $env:GITHUB_ENV
+          "CF_OCR_LANGUAGE=$(Find-ExactFile $ocrRoot 'eng.traineddata')" >> $env:GITHUB_ENV
+      - name: Build and install the standalone ContentFlow wheel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = $env:CF_OCR_STAGE
+          python -m pip install --disable-pip-version-check setuptools==84.2.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m pip wheel --no-index --no-build-isolation --no-deps -w $stage .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheels = @(Get-ChildItem -LiteralPath $stage -Filter 'contentflow-*.whl')
+          if ($wheels.Count -ne 1) { throw 'Expected one standalone ContentFlow wheel' }
+          $venv = Join-Path $stage 'venv'
+          python -B -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -B -m pip install --no-index --no-deps $wheels[0].FullName
+          exit $LASTEXITCODE
+      - name: Verify the native OCR receipt under the Windows Basic User token
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = $env:CF_OCR_STAGE
+          $python = Join-Path $stage 'venv\Scripts\python.exe'
+          $probe = (Resolve-Path tools/probe_native_ocr.py).Path
+          $receipt = Join-Path $stage 'receipt.json'
+          $done = Join-Path $stage 'probe-exit.txt'
+          $batch = Join-Path $stage 'probe.cmd'
+          @(
+            '@echo off'
+            ('"{0}" -I -B "{1}" --renderer "{2}" --engine "{3}" --language-data "{4}" > "{5}" 2>&1' -f $python,$probe,$env:CF_OCR_RENDERER,$env:CF_OCR_ENGINE,$env:CF_OCR_LANGUAGE,$receipt)
+            'set "PROBE_EXIT=%ERRORLEVEL%"'
+            ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+            ('move /y "{0}.pending" "{0}" >nul' -f $done)
+            'exit /b %PROBE_EXIT%'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+          if ($LASTEXITCODE -ne 0) { throw 'Basic User launch failed' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(3)
+          while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (!(Test-Path -LiteralPath $done)) { throw 'No completed OCR receipt' }
+          $output = Get-Content -LiteralPath $receipt -Raw
+          Write-Output $output
+          if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Native OCR probe failed' }
+          $proof = $output | ConvertFrom-Json
+          if ($proof.status -ne 'PASS' -or $proof.platform -ne 'nt' -or $proof.effective_admin -cne $false) {
+            throw 'Expected a Windows Basic User receipt'
+          }

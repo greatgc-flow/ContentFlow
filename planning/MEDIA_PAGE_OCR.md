@@ -22,3 +22,25 @@ Use inspected local PDF input and reviewed binaries with their dependencies and 
 ## Integration boundary
 
 This branch adds a standalone media command. The Engram host-adapter wire fixtures stay at their existing versions. Integrate after the base domain and package work converges, then test both standalone CPU and exact paired Engram builds. Managed launch should bind approved binary identities and use the host's resource admission. Keep even the offline CPU profile installable without the Engram AI pack.
+
+## Native Windows qualification
+
+The native probe generates a two-page PDF with a selectable-text control page
+and an image-only scan. The input path contains spaces and Hangul. It calls the
+installed ContentFlow module from a venv outside the source checkout. The probe
+checks the selected page, recognized English text, review status, binary and
+language data digests, refusal of the selectable-text page, and unchanged
+source bytes.
+
+The workflow pins the [Windows Poppler bundle](https://github.com/oschwartz10612/poppler-windows/releases/tag/v26.09.0-0)
+and the [Tesseract 5.5.3 release asset](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.3).
+It verifies both archive digests before extraction. It extracts the Tesseract
+bundle without running the installer, then uses the bundled English data. The
+Basic User probe runs Poppler and Tesseract by absolute path with PATH scoped
+to the Windows system folders. Outputs and tool bundles stay in runner
+scratch space.
+
+This qualifies the English CPU OCR path against those inputs. It uses a
+synthetic inspection receipt to isolate the standalone OCR boundary. Production
+MarkItDown inspection integration, Korean quality, managed dependency admission,
+OS egress enforcement and GPU workloads have separate evidence.

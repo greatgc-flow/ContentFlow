@@ -130,3 +130,19 @@ cloud status, redirect refusal, changed model digest, remote aliases, and
 invalid responses. Record hosted and wheel receipts in the draft PR.
 Next gates are real local model and resource qualification, and a trusted
 Engram production catalog before automatic pack updates may apply.
+
+## Windows native OCR checkpoint
+
+Branch `test/windows-native-ocr` starts from the local Ollama draft and adds a
+Windows Basic User qualification for the installed ContentFlow OCR wheel. The
+probe renders a synthetic PDF, recognizes only the scanned second page with
+Poppler and Tesseract, checks the review status and input evidence, and verifies
+the source bytes are unchanged. The first native Linux run passed against an
+installed wheel. The Windows workflow stages the two hash-checked bundles in
+runner scratch. It extracts the Tesseract archive and uses its English language
+data. Keep exact Windows outcomes in the draft PR before relying on them.
+
+This is partial CF-023/T-023-1 evidence at the installed adapter boundary.
+English text and a Unicode path are in scope. Upstream inspection integration,
+Korean native OCR quality, Windows speech and GPU execution need separate
+verification. Read the [native qualification scope](../planning/MEDIA_PAGE_OCR.md#native-windows-qualification).
