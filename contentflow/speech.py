@@ -13,6 +13,7 @@ from .domain import MAX_BYTES, _unique
 from .media_io import local_file, local_path, pinned, pinned_executable, read, run_tool
 
 _MAX_DURATION = 60
+_WHISPER_WINDOW_MS = 30_000
 _MAX_MODEL = 256 * 1024 * 1024
 _MAX_VOICE = 64 * 1024 * 1024
 _LANGUAGES = ("en", "ko")
@@ -41,6 +42,7 @@ def _segments(report, language, duration):
     if report["result"].get("language") != language or not isinstance(rows, list) or len(rows) > 1000:
         raise ValueError("invalid Whisper result language or segment list")
     segments = []
+    warnings = []
     previous = 0
     for row in rows:
         offsets = row.get("offsets") if isinstance(row, dict) else None
@@ -48,13 +50,18 @@ def _segments(report, language, duration):
             raise ValueError("invalid Whisper segment")
         start, end = offsets.get("from"), offsets.get("to")
         if (type(start) is not int or type(end) is not int
-                or not previous <= start < end <= duration + 40 or start >= duration):
+                or not previous <= start < end or start >= duration):
             raise ValueError("invalid Whisper segment offsets")
+        if end > duration + 40:
+            # A short clip may receive a full padded window when Whisper has no finer boundary.
+            if len(rows) != 1 or start != 0 or end != _WHISPER_WINDOW_MS:
+                raise ValueError("invalid Whisper segment offsets")
+            warnings.append("The padded Whisper window was clipped to the audio duration; review timing.")
         end = min(end, duration)
         previous = end
         if row["text"].strip():
             segments.append({"start_ms": start, "end_ms": end, "text": row["text"].strip()})
-    return segments
+    return segments, warnings
 
 
 def _source_hash(args):
@@ -80,11 +87,11 @@ def _stt(args):
         report = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     except RecursionError as exc:
         raise ValueError("Whisper result exceeds depth limit") from exc
-    segments = _segments(report, args.language, duration)
+    segments, warnings = _segments(report, args.language, duration)
     return {"schema_version": 1, "status": "PENDING_REVIEW" if segments else "NO_SPEECH_DETECTED",
             "provider": "whisper.cpp", "language": args.language, "duration_ms": duration,
             "source_sha256": source_sha256, "engine_sha256": args.engine[1],
-            "model_sha256": args.model[1], "segments": segments}
+            "model_sha256": args.model[1], "segments": segments, "warnings": warnings}
 
 
 def _voice_data(root, stage=None):

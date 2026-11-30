@@ -89,6 +89,18 @@ class MediaSpeechTests(unittest.TestCase):
         self.assertEqual((code, receipt), (2, None))
         self.assertIn("SHA-256", error)
 
+    def test_stt_marks_the_native_padded_window_for_review(self):
+        def recognize(_argv, *, cwd, **_options):
+            result = {"result": {"language": "ko"}, "transcription": [
+                {"offsets": {"from": 0, "to": 30000}, "text": "한국어 시험"}]}
+            (cwd / "result.json").write_bytes(json.dumps(result).encode())
+        with patch("subprocess.run", recognize):
+            code, result, _ = self.stt()
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "PENDING_REVIEW")
+        self.assertEqual(result["segments"], [{"start_ms": 0, "end_ms": 1000, "text": "한국어 시험"}])
+        self.assertIn("padded Whisper window", result["warnings"][0])
+
     def test_stt_rejects_bad_timestamps_and_nonconforming_audio(self):
         def recognize(_argv, *, cwd, **_options):
             result = {"result": {"language": "ko"}, "transcription": [

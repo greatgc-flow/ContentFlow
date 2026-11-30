@@ -66,6 +66,9 @@ resamples both synthetic outputs to mono PCM at 16 kHz. Both languages
 must return reviewable transcription with valid offsets and unchanged
 input hashes. The report records word edit counts. The English canary
 allows two edits in its nine-word fixture. The Korean check records its
-observed errors without a language-quality threshold. The test checks this synthetic clip. Real-speaker accuracy, Korean
+observed errors without a language-quality threshold. The native Korean
+case exposed a whole 30-second Whisper window on a roughly 3-second clip.
+ContentFlow keeps the single segment within the recording and warns that
+its timing needs review. Other out-of-range offsets still fail. The test checks this synthetic clip. Real-speaker accuracy, Korean
 transcription quality, audio intelligibility and GPU execution have their
 own evidence gates.

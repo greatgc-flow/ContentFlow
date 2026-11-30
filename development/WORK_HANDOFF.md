@@ -165,8 +165,9 @@ evidence. Real-document quality and Windows speech are separate gates.
 Branch `test/windows-native-speech` adds a Windows Basic User test of the
 installed ContentFlow wheel with a pinned eSpeak NG administrative image
 and a whisper.cpp CPU tool archive. The probe exercises Korean and English
-synthesis, no-overwrite repeatability, and English transcription of
-resampled synthetic speech. The source, model and executable digests are
+synthesis, no-overwrite repeatability and English and Korean transcription
+of resampled synthetic speech. The native Korean case drove a bounded
+fix for a padded 30-second provider window on short input. The source, model and executable digests are
 checked in the receipts. See the draft PR for exact Windows outcomes and
 the [speech qualification scope](../planning/MEDIA_SPEECH.md#windows-native-qualification).
 This is partial CF-033/T-033-1 and CF-034/T-034-1 evidence.
