@@ -57,14 +57,15 @@ with either wheel.
 
 The Windows job stages a hash-checked eSpeak NG 1.52.0 MSI administrative
 image and the whisper.cpp 1.8.2 CPU bundle in runner scratch. The Whisper
-test uses the pinned tiny English model. The installed ContentFlow wheel
+test uses the pinned tiny English and multilingual base models. The installed ContentFlow wheel
 runs with the Basic User token.
 
 The probe verifies English and Korean synthesis, byte-repeatable Korean
 output, preservation of the text input, and refusal to replace a WAV. It
-resamples the synthetic English output to mono PCM at 16 kHz for the
-transcription check. The transcription must recover the fixture words,
-return valid millisecond offsets, preserve the input hash and stay in
-review. The test checks this synthetic clip. Real-speaker accuracy, Korean
+resamples both synthetic outputs to mono PCM at 16 kHz. Both languages
+must return reviewable transcription with valid offsets and unchanged
+input hashes. The report records word edit counts. The English canary
+allows two edits in its nine-word fixture. The Korean check records its
+observed errors without a language-quality threshold. The test checks this synthetic clip. Real-speaker accuracy, Korean
 transcription quality, audio intelligibility and GPU execution have their
 own evidence gates.
