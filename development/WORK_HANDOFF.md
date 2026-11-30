@@ -148,3 +148,14 @@ This is partial CF-023/T-023-1 evidence at the installed adapter boundary.
 English text and a Unicode path are in scope. Upstream inspection integration,
 Korean native OCR quality, Windows speech and GPU execution need separate
 verification. Read the [native qualification scope](../planning/MEDIA_PAGE_OCR.md#native-windows-qualification).
+
+## Korean native OCR checkpoint
+
+Branch `test/windows-korean-ocr` adds a fixed image-only Korean scan plus a
+selectable-text control page to the existing native OCR proof. It pins the
+separate Korean language data and tests English and Korean independently in
+the same Windows job. Installed-wheel Linux proofs passed for both
+languages. The Korean result matched `한글 문서 변환 검증 4217`, remained
+`PENDING_REVIEW` and preserved the input digest. See the draft PR for exact
+Windows receipts. The synthetic fixture extends CF-023/T-023-1 adapter
+evidence. Real-document quality and Windows speech are separate gates.

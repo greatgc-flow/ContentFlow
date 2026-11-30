@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import unicodedata
 from tempfile import TemporaryDirectory
 import zlib
 
-_SCAN = "PORTABLE OCR CHECK 4217"
+_ENGLISH_SCAN = "PORTABLE OCR CHECK 4217"
+_KOREAN_SCAN = "한글 문서 변환 검증 4217"
+_KOREAN_FIXTURE = Path(__file__).with_name("fixtures") / "native-ocr-korean.pdf"
 _TEXT = "SELECTABLE CONTROL ONLY"
 _PAGE = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 540 220] "
 
@@ -43,13 +46,20 @@ def input_pdf(root, renderer, env):
     text_page = _PAGE + b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
     seed = root / "seed.pdf"
     seed.write_bytes(pdf([catalog, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                          text_page, text_line(_SCAN), font]))
+                          text_page, text_line(_ENGLISH_SCAN), font]))
     subprocess.run([str(renderer), "-r", "144", "-singlefile", str(seed), str(root / "seed")],
                    cwd=root, env=env, capture_output=True, check=True, timeout=30)
     magic, dimensions, depth, pixels = (root / "seed.ppm").read_bytes().split(b"\n", 3)
     width, height = map(int, dimensions.split())
     if magic != b"P6" or depth != b"255" or len(pixels) != 3 * width * height:
         raise ValueError("Expected an 8-bit RGB raster")
+    return scanned_pdf(width, height, pixels)
+
+
+def scanned_pdf(width, height, pixels):
+    catalog = b"<< /Type /Catalog /Pages 2 0 R >>"
+    font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+    text_page = _PAGE + b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
     image_fields = (f"/Type /XObject /Subtype /Image /Width {width} /Height {height} "
                     "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode ").encode()
     image_page = _PAGE + b"/Resources << /XObject << /Scan 8 0 R >> >> /Contents 7 0 R >>"
@@ -72,8 +82,17 @@ def prove(root, args):
         env["PATH"] = os.pathsep.join(map(str, (windows / "System32", windows)))
     if (Path(sys.prefix) == Path(sys.base_prefix)):
         raise RuntimeError("Use a venv with the installed ContentFlow wheel")
+    language = args.language_data.stem
+    if language == "eng":
+        expected_text = _ENGLISH_SCAN
+        data = input_pdf(root, args.renderer, env)
+    elif language == "kor":
+        expected_text = _KOREAN_SCAN
+        data = _KOREAN_FIXTURE.read_bytes()
+    else:
+        raise ValueError("The native fixture supports eng.traineddata or kor.traineddata")
     source = root / "review 한글.pdf"
-    source.write_bytes(input_pdf(root, args.renderer, env))
+    source.write_bytes(data)
     source_sha = sha(source)
     report = root / "inspection.json"
     report.write_text(json.dumps({"schema_version": 1, "complete": True,
@@ -97,8 +116,9 @@ def prove(root, args):
     if planned["candidates"] != [{"page": 2, "role": "ocr"}]:
         raise RuntimeError("OCR plan did not select only the scanned page")
     result = invoke("ocr-page", "--page", "2", *options)
-    if (result["status"] != "PENDING_REVIEW" or result["page"] != 2 or result["language"] != "eng"
-            or " ".join(result["text"].split()) != _SCAN
+    recognized = " ".join(unicodedata.normalize("NFC", result["text"]).split())
+    if (result["status"] != "PENDING_REVIEW" or result["page"] != 2 or result["language"] != language
+            or recognized != expected_text
             or {key: result[key] for key in pins} != pins
             or result["source_sha256"] != source_sha or result["inspection_sha256"] != sha(report)):
         raise RuntimeError(f"Unexpected OCR receipt: {result}")
@@ -106,7 +126,7 @@ def prove(root, args):
     if "OCR candidate" not in denied["reason"] or sha(source) != source_sha:
         raise RuntimeError("Readable page was accepted or source bytes changed")
     return {"status": "PASS", "platform": os.name, "effective_admin": False if os.name == "nt" else None,
-            "page": result["page"], "role": result["role"], "text": " ".join(result["text"].split()),
+            "page": result["page"], "role": result["role"], "language": language, "text": recognized,
             "review_status": result["status"], "image_sha256": result["image_sha256"],
             "source_sha256": source_sha, "source_unchanged": True, "text_page_refused": True, **pins}
 

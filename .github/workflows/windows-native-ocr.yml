@@ -8,6 +8,7 @@ on:
       - 'contentflow/media.py'
       - 'contentflow/media_io.py'
       - 'tools/probe_native_ocr.py'
+      - 'tools/fixtures/native-ocr-korean.pdf'
       - 'pyproject.toml'
 
 permissions:
@@ -32,7 +33,8 @@ jobs:
           New-Item -ItemType Directory -Path $stage | Out-Null
           $poppler = Join-Path $stage 'poppler.zip'
           $tesseract = Join-Path $stage 'tesseract.exe'
-          $language = Join-Path $stage 'eng.traineddata'
+          $english = Join-Path $stage 'eng.traineddata'
+          $korean = Join-Path $stage 'kor.traineddata'
           $downloads = @(
             @{
               Path = $poppler
@@ -45,9 +47,14 @@ jobs:
               Sha = 'bee9e3434bd94fd65387d9be28cd467a41f61b1275383b55b0f59a1331270ae4'
             },
             @{
-              Path = $language
+              Path = $english
               Url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata'
               Sha = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+            },
+            @{
+              Path = $korean
+              Url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/kor.traineddata'
+              Sha = '6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2'
             }
           )
           foreach ($bundle in $downloads) {
@@ -71,7 +78,8 @@ jobs:
           "CF_OCR_STAGE=$stage" >> $env:GITHUB_ENV
           "CF_OCR_RENDERER=$(Find-ExactFile $renderRoot 'pdftoppm.exe')" >> $env:GITHUB_ENV
           "CF_OCR_ENGINE=$(Find-ExactFile $ocrRoot 'tesseract.exe')" >> $env:GITHUB_ENV
-          "CF_OCR_LANGUAGE=$language" >> $env:GITHUB_ENV
+          "CF_OCR_ENG=$english" >> $env:GITHUB_ENV
+          "CF_OCR_KOR=$korean" >> $env:GITHUB_ENV
       - name: Build and install the standalone ContentFlow wheel
         shell: pwsh
         run: |
@@ -89,33 +97,41 @@ jobs:
           $python = Join-Path $venv 'Scripts\python.exe'
           & $python -B -m pip install --no-index --no-deps $wheels[0].FullName
           exit $LASTEXITCODE
-      - name: Verify the native OCR receipt under the Windows Basic User token
+      - name: Verify English and Korean OCR as a Windows Basic User
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = $env:CF_OCR_STAGE
           $python = Join-Path $stage 'venv\Scripts\python.exe'
           $probe = (Resolve-Path tools/probe_native_ocr.py).Path
-          $receipt = Join-Path $stage 'receipt.json'
-          $done = Join-Path $stage 'probe-exit.txt'
-          $batch = Join-Path $stage 'probe.cmd'
-          @(
-            '@echo off'
-            ('"{0}" -I -B "{1}" --renderer "{2}" --engine "{3}" --language-data "{4}" > "{5}" 2>&1' -f $python,$probe,$env:CF_OCR_RENDERER,$env:CF_OCR_ENGINE,$env:CF_OCR_LANGUAGE,$receipt)
-            'set "PROBE_EXIT=%ERRORLEVEL%"'
-            ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
-            ('move /y "{0}.pending" "{0}" >nul' -f $done)
-            'exit /b %PROBE_EXIT%'
-          ) | Set-Content -LiteralPath $batch -Encoding ascii
-          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
-          if ($LASTEXITCODE -ne 0) { throw 'Basic User launch failed' }
-          $deadline = [DateTime]::UtcNow.AddMinutes(3)
-          while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
-          if (!(Test-Path -LiteralPath $done)) { throw 'No completed OCR receipt' }
-          $output = Get-Content -LiteralPath $receipt -Raw
-          Write-Output $output
-          if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Native OCR probe failed' }
-          $proof = $output | ConvertFrom-Json
-          if ($proof.status -ne 'PASS' -or $proof.platform -ne 'nt' -or $proof.effective_admin -cne $false) {
-            throw 'Expected a Windows Basic User receipt'
+          $cases = @(
+            @{Language = 'eng'; Data = $env:CF_OCR_ENG},
+            @{Language = 'kor'; Data = $env:CF_OCR_KOR}
+          )
+          foreach ($case in $cases) {
+            $language = $case.Language
+            $receipt = Join-Path $stage "receipt-$language.json"
+            $done = Join-Path $stage "probe-exit-$language.txt"
+            $batch = Join-Path $stage "probe-$language.cmd"
+            @(
+              '@echo off'
+              ('"{0}" -I -B "{1}" --renderer "{2}" --engine "{3}" --language-data "{4}" > "{5}" 2>&1' -f $python,$probe,$env:CF_OCR_RENDERER,$env:CF_OCR_ENGINE,$case.Data,$receipt)
+              'set "PROBE_EXIT=%ERRORLEVEL%"'
+              ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+              ('move /y "{0}.pending" "{0}" >nul' -f $done)
+              'exit /b %PROBE_EXIT%'
+            ) | Set-Content -LiteralPath $batch -Encoding ascii
+            & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+            if ($LASTEXITCODE -ne 0) { throw "Basic User launch failed for $language" }
+            $deadline = [DateTime]::UtcNow.AddMinutes(3)
+            while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+            if (!(Test-Path -LiteralPath $done)) { throw "No completed OCR receipt for $language" }
+            $output = Get-Content -LiteralPath $receipt -Raw
+            Write-Output $output
+            if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw "Native OCR probe failed for $language" }
+            $proof = $output | ConvertFrom-Json
+            if ($proof.status -ne 'PASS' -or $proof.platform -ne 'nt' -or $proof.effective_admin -cne $false -or
+                $proof.language -ne $language) {
+              throw "Expected a Windows Basic User receipt for $language"
+            }
           }
