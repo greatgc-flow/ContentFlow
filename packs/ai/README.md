@@ -68,3 +68,29 @@ The wire paths follow [model inventory](https://docs.ollama.com/api/tags),
 [text generation](https://docs.ollama.com/api/generate) and the
 [server's cloud status response](https://github.com/ollama/ollama/blob/d0e848237e61ea0b4c2a66f825752103abb12b63/server/routes.go).
 The fixture uses loopback HTTP. A real model and target GPU require separate evidence.
+
+### Native processor qualification
+
+Use the installed wheel with an existing local server and the digest from
+`engram-ai ollama list-models`. Run the probe from a development checkout
+with that wheel's venv Python.
+
+```text
+python -I -B packs/ai/validation/probe_ollama.py --model NAME:TAG --model-digest SHA256 --processor cpu
+```
+
+The probe uses a synthetic prompt through the installed public command. It
+then reads the matching [running-model observation](https://docs.ollama.com/api/ps).
+The CPU mode requires zero reported VRAM bytes. The GPU mode requires a
+positive allocation. The latter measures the server's reported allocation and
+allows partial GPU placement. Run on hardware under evaluation to get a GPU
+receipt. A response exercises generation without establishing answer quality.
+
+A native Linux x64 run passed with Ollama 0.40.19 and `smollm2:135m`.
+The test extracted the CPU files from the SHA-256-pinned upstream bundle
+into a disposable directory and staged all model blobs against manifest
+digest `9077fe9d2ae1a4a41a868836b56b8163731a8fe16621397028c2c76f838c6907`.
+The cloud-disabled process used only the fixture home and model store.
+It reported zero VRAM bytes; the same probe with `--processor gpu` refused
+the CPU execution. The tiny model returned unrelated text for the arithmetic
+prompt, so this receipt covers the CPU execution path only.

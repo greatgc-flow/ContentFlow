@@ -171,3 +171,26 @@ fix for a padded 30-second provider window on short input. The source, model and
 checked in the receipts. See the draft PR for exact Windows outcomes and
 the [speech qualification scope](../planning/MEDIA_SPEECH.md#windows-native-qualification).
 This is partial CF-033/T-033-1 and CF-034/T-034-1 evidence.
+
+## Real Ollama CPU checkpoint
+
+Branch `test/native-ollama-inference` adds a narrow probe for the installed
+AI wheel. Native Linux Ollama 0.40.19 loaded the exact `smollm2:135m` model
+and returned text through the public CLI; it reported zero VRAM bytes. The
+expected-GPU mode correctly rejected that result. The model's response did
+not answer the synthetic arithmetic prompt. The hardware acceptance and
+language/model quality gates are open. Vendor archives, model blobs and
+ephemeral home state were staged in scratch.
+
+## Media and AI integration checkpoint
+
+Branch `test/media-ai-native-integration` composes [Windows media #9](https://github.com/greatgc-flow/ContentFlow/pull/9)
+and [native AI #10](https://github.com/greatgc-flow/ContentFlow/pull/10).
+The only shared file is this handoff, with both checkpoints retained.
+Use the [CLI guide](CLI_REFERENCE.md) for the independent package entry
+points. The root README is part of the frozen design checksum manifest.
+The native media receipt compared two Korean models against the same WAV.
+The smaller word edit count still exceeds the four reference words.
+The GPU gate requires a target runner with a supported device. See
+[Engram #179](https://github.com/greatgc-flow/Engram/pull/179) for the
+signed catalog fixture and the remaining production adoption gates.
