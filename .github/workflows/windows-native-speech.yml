@@ -1,0 +1,121 @@
+name: Native Windows speech qualification
+
+on:
+  pull_request:
+    branches: [main, design/pre-tdd-v03]
+    paths:
+      - '.github/workflows/windows-native-speech.yml'
+      - 'contentflow/speech.py'
+      - 'contentflow/media_io.py'
+      - 'tools/probe_native_speech.py'
+      - 'pyproject.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-speech:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+      - name: Stage pinned CPU speech inputs and install the ContentFlow wheel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'cf-native-speech'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $speechMsi = Join-Path $stage 'espeak-ng.msi'
+          $whisperZip = Join-Path $stage 'whisper-bin-x64.zip'
+          $model = Join-Path $stage 'ggml-tiny.en.bin'
+          $downloads = @(
+            @{
+              Path = $speechMsi
+              Url = 'https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi'
+              Sha = '7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9'
+            },
+            @{
+              Path = $whisperZip
+              Url = 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip'
+              Sha = 'b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732'
+            },
+            @{
+              Path = $model
+              Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin'
+              Sha = '921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f'
+            }
+          )
+          foreach ($artifact in $downloads) {
+            Invoke-WebRequest $artifact.Url -OutFile $artifact.Path -MaximumRetryCount 2 -RetryIntervalSec 3
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $artifact.Path).Hash -ne $artifact.Sha) {
+              throw "Digest mismatch for $($artifact.Path)"
+            }
+            Write-Output "Verified input digest $($artifact.Sha)"
+          }
+          $speechRoot = Join-Path $stage 'espeak'
+          $whisperRoot = Join-Path $stage 'whisper'
+          $msiLog = Join-Path $stage 'espeak-msi.log'
+          $msi = Start-Process msiexec.exe -ArgumentList @('/a', "`"$speechMsi`"", '/qn', '/norestart',
+            "TARGETDIR=`"$speechRoot`"", '/l*v', "`"$msiLog`"") -Wait -PassThru
+          if ($msi.ExitCode -ne 0) {
+            Get-Content -LiteralPath $msiLog -Tail 50
+            throw "eSpeak administrative image failed with $($msi.ExitCode)"
+          }
+          Expand-Archive -LiteralPath $whisperZip -DestinationPath $whisperRoot
+          function Find-ExactItem($Root, $Name) {
+            $items = @(Get-ChildItem -LiteralPath $Root -Recurse -Filter $Name)
+            if ($items.Count -ne 1) { throw "Expected one $Name in $Root" }
+            return $items[0].FullName
+          }
+          "CF_SPEECH_STAGE=$stage" >> $env:GITHUB_ENV
+          "CF_ESPEAK=$(Find-ExactItem $speechRoot 'espeak-ng.exe')" >> $env:GITHUB_ENV
+          "CF_ESPEAK_DATA=$(Find-ExactItem $speechRoot 'espeak-ng-data')" >> $env:GITHUB_ENV
+          "CF_WHISPER=$(Find-ExactItem $whisperRoot 'whisper-cli.exe')" >> $env:GITHUB_ENV
+          "CF_WHISPER_MODEL=$model" >> $env:GITHUB_ENV
+          python -m pip install --disable-pip-version-check setuptools==84.2.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m pip wheel --no-index --no-build-isolation --no-deps -w $stage .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheels = @(Get-ChildItem -LiteralPath $stage -Filter 'contentflow-*.whl')
+          if ($wheels.Count -ne 1) { throw 'Expected one standalone ContentFlow wheel' }
+          $venv = Join-Path $stage 'venv'
+          python -B -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -B -m pip install --no-index --no-deps $wheels[0].FullName
+          exit $LASTEXITCODE
+      - name: Run native synthesis and transcription as a Windows Basic User
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = $env:CF_SPEECH_STAGE
+          $python = Join-Path $stage 'venv\Scripts\python.exe'
+          $probe = (Resolve-Path tools/probe_native_speech.py).Path
+          $receipt = Join-Path $stage 'receipt.json'
+          $done = Join-Path $stage 'probe-exit.txt'
+          $batch = Join-Path $stage 'probe.cmd'
+          @(
+            '@echo off'
+            ('"{0}" -I -B "{1}" --espeak "{2}" --voice-data "{3}" --whisper "{4}" --model "{5}" > "{6}" 2>&1' -f $python,$probe,$env:CF_ESPEAK,$env:CF_ESPEAK_DATA,$env:CF_WHISPER,$env:CF_WHISPER_MODEL,$receipt)
+            'set "PROBE_EXIT=%ERRORLEVEL%"'
+            ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+            ('move /y "{0}.pending" "{0}" >nul' -f $done)
+            'exit /b %PROBE_EXIT%'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+          if ($LASTEXITCODE -ne 0) { throw 'Basic User launch failed' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(5)
+          while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (!(Test-Path -LiteralPath $done)) { throw 'No completed speech receipt' }
+          $output = Get-Content -LiteralPath $receipt -Raw
+          Write-Output $output
+          if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Native speech probe failed' }
+          $proof = $output | ConvertFrom-Json
+          if ($proof.status -ne 'PASS' -or $proof.platform -ne 'nt' -or $proof.effective_admin -cne $false) {
+            throw 'Expected a Windows Basic User speech receipt'
+          }

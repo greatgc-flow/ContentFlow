@@ -159,3 +159,14 @@ languages. The Korean result matched `한글 문서 변환 검증 4217`, remaine
 `PENDING_REVIEW` and preserved the input digest. See the draft PR for exact
 Windows receipts. The synthetic fixture extends CF-023/T-023-1 adapter
 evidence. Real-document quality and Windows speech are separate gates.
+
+## Windows native speech checkpoint
+
+Branch `test/windows-native-speech` adds a Windows Basic User test of the
+installed ContentFlow wheel with a pinned eSpeak NG administrative image
+and a whisper.cpp CPU tool archive. The probe exercises Korean and English
+synthesis, no-overwrite repeatability, and English transcription of
+resampled synthetic speech. The source, model and executable digests are
+checked in the receipts. See the draft PR for exact Windows outcomes and
+the [speech qualification scope](../planning/MEDIA_SPEECH.md#windows-native-qualification).
+This is partial CF-033/T-033-1 and CF-034/T-034-1 evidence.
