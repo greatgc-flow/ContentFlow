@@ -194,3 +194,15 @@ The smaller word edit count still exceeds the four reference words.
 The GPU gate requires a target runner with a supported device. See
 [Engram #179](https://github.com/greatgc-flow/Engram/pull/179) for the
 signed catalog fixture and the remaining production adoption gates.
+
+## Portable install checkpoint
+
+Branch `test/portable-pack-install` adds `tools/probe_portable_install.py` and a
+Windows lane. Read the [portable install receipts](PORTABLE_INSTALL.md). On this
+Windows 11 host, CPython 3.12.14 built, installed and ran both wheels in separate
+venvs under a Korean path with spaces. Each venv refused the sibling import.
+After the root was renamed, the console launchers failed because they embed the
+old interpreter path. Venvs rebuilt from the same wheels passed. ContentFlow
+refuses 3.13 by `requires-python`. The AI wheel also passed on 3.13.17 and
+3.14.10. The hosted run, a Basic User token and hosts without long paths or the
+VC++ redistributable remain unverified.

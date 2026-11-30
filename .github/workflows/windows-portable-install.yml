@@ -1,0 +1,63 @@
+name: Windows portable install
+
+on:
+  pull_request:
+    branches: [main, design/pre-tdd-v03]
+    paths:
+      - '.github/workflows/windows-portable-install.yml'
+      - 'tools/probe_portable_install.py'
+      - 'contentflow/**'
+      - 'packs/ai/**'
+      - 'pyproject.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  portable-install:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+      - name: Download the pinned build backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'cf-portable'
+          python -B tools/probe_portable_install.py bootstrap (Join-Path $stage 'setuptools')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheel = Join-Path $stage 'setuptools\setuptools-84.2.1-py3-none-any.whl'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $wheel).Hash -ne 'ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2') {
+            throw 'setuptools wheel digest mismatch'
+          }
+          "CF_PORTABLE_STAGE=$stage" >> $env:GITHUB_ENV
+          "CF_SETUPTOOLS_WHEEL=$wheel" >> $env:GITHUB_ENV
+      - name: Install, relocate and rebuild both packages offline
+        shell: pwsh
+        env:
+          PIP_NO_INDEX: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:CF_PORTABLE_STAGE 'receipt'
+          python -B tools/probe_portable_install.py run --setuptools-wheel $env:CF_SETUPTOOLS_WHEEL $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $receipt = Get-Content -Raw -Encoding utf8 (Join-Path $output 'receipt.json') | ConvertFrom-Json
+          foreach ($name in 'contentflow', 'engram-ai-pack') {
+            $relocation = $receipt.relocation.packages.$name
+            if ($receipt.packages.$name.status -ne 'PASS' -or $relocation.outcome -eq 'FAIL' -or
+                -not $relocation.wheel_sha256_unchanged) {
+              throw "Portable install receipt failed for $name"
+            }
+            Write-Output "$name $($receipt.packages.$name.sha256) $($relocation.outcome)"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-portable-install-receipt
+          path: ${{ runner.temp }}/cf-portable/receipt/receipt.json
+          if-no-files-found: warn
