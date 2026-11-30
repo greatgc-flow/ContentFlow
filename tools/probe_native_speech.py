@@ -104,8 +104,10 @@ def prove(root, args):
 
     whisper_engine = pinned(args.whisper)
     transcribed = {}
-    for language, model_path in (("en", args.model), ("ko", args.korean_model)):
-        sample = root / f"review {language} 음성.wav"
+    checks = (("en", "en", args.model), ("ko", "ko", args.korean_model),
+              ("ko-small", "ko", args.korean_alternative_model))
+    for label, language, model_path in checks:
+        sample = root / f"review {label} 음성.wav"
         resample_for_whisper(root / f"audio {language} 한글.wav", sample)
         input_sha = digest(sample)
         model = pinned(model_path)
@@ -124,7 +126,7 @@ def prove(root, args):
         if not all(0 <= segment["start_ms"] < segment["end_ms"] <= recognized["duration_ms"]
                    for segment in recognized["segments"]):
             raise RuntimeError("Transcription offsets are outside the recording")
-        transcribed[language] = {**recognized, "reference_words": len(expected), "word_edits": edits}
+        transcribed[label] = {**recognized, "reference_words": len(expected), "word_edits": edits}
     return {"platform": os.name, "effective_admin": False if os.name == "nt" else None, "status": "PASS",
             "tts": synthesized, "tts_engine_sha256": speech_engine[1], "voice_data_sha256": voice_pin,
             "stt": transcribed, "source_unchanged": True, "korean_no_overwrite_and_repeat": True}
@@ -132,7 +134,7 @@ def prove(root, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("espeak", "voice-data", "whisper", "model", "korean-model"):
+    for name in ("espeak", "voice-data", "whisper", "model", "korean-model", "korean-alternative-model"):
         parser.add_argument("--" + name, type=lambda path: Path(path).resolve(strict=True), required=True)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="cf-native-speech-") as temp:

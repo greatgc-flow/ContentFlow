@@ -34,6 +34,7 @@ jobs:
           $whisperZip = Join-Path $stage 'whisper-bin-x64.zip'
           $model = Join-Path $stage 'ggml-tiny.en.bin'
           $koreanModel = Join-Path $stage 'ggml-base.bin'
+          $koreanAlternative = Join-Path $stage 'ggml-small-q5_1.bin'
           $downloads = @(
             @{
               Path = $speechMsi
@@ -54,6 +55,11 @@ jobs:
               Path = $koreanModel
               Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin'
               Sha = '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
+            },
+            @{
+              Path = $koreanAlternative
+              Url = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin'
+              Sha = 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb'
             }
           )
           foreach ($artifact in $downloads) {
@@ -84,6 +90,7 @@ jobs:
           "CF_WHISPER=$(Find-ExactItem $whisperRoot 'whisper-cli.exe')" >> $env:GITHUB_ENV
           "CF_WHISPER_MODEL=$model" >> $env:GITHUB_ENV
           "CF_WHISPER_KOREAN_MODEL=$koreanModel" >> $env:GITHUB_ENV
+          "CF_WHISPER_KOREAN_ALTERNATIVE=$koreanAlternative" >> $env:GITHUB_ENV
           python -m pip install --disable-pip-version-check setuptools==84.2.1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m pip wheel --no-index --no-build-isolation --no-deps -w $stage .
@@ -108,7 +115,7 @@ jobs:
           $batch = Join-Path $stage 'probe.cmd'
           @(
             '@echo off'
-            ('"{0}" -I -B "{1}" --espeak "{2}" --voice-data "{3}" --whisper "{4}" --model "{5}" --korean-model "{6}" > "{7}" 2>&1' -f $python,$probe,$env:CF_ESPEAK,$env:CF_ESPEAK_DATA,$env:CF_WHISPER,$env:CF_WHISPER_MODEL,$env:CF_WHISPER_KOREAN_MODEL,$receipt)
+            ('"{0}" -I -B "{1}" --espeak "{2}" --voice-data "{3}" --whisper "{4}" --model "{5}" --korean-model "{6}" --korean-alternative-model "{7}" > "{8}" 2>&1' -f $python,$probe,$env:CF_ESPEAK,$env:CF_ESPEAK_DATA,$env:CF_WHISPER,$env:CF_WHISPER_MODEL,$env:CF_WHISPER_KOREAN_MODEL,$env:CF_WHISPER_KOREAN_ALTERNATIVE,$receipt)
             'set "PROBE_EXIT=%ERRORLEVEL%"'
             ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
             ('move /y "{0}.pending" "{0}" >nul' -f $done)

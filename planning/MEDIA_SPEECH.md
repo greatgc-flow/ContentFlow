@@ -57,7 +57,8 @@ with either wheel.
 
 The Windows job stages a hash-checked eSpeak NG 1.52.0 MSI administrative
 image and the whisper.cpp 1.8.2 CPU bundle in runner scratch. The Whisper
-test uses the pinned tiny English and multilingual base models. The installed ContentFlow wheel
+test uses a pinned tiny English model and compares the multilingual base
+and quantized small models on the same Korean clip. The installed ContentFlow wheel
 runs with the Basic User token.
 
 The probe verifies English and Korean synthesis, byte-repeatable Korean
