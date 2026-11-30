@@ -130,3 +130,13 @@ cloud status, redirect refusal, changed model digest, remote aliases, and
 invalid responses. Record hosted and wheel receipts in the draft PR.
 Next gates are real local model and resource qualification, and a trusted
 Engram production catalog before automatic pack updates may apply.
+
+## Real Ollama CPU checkpoint
+
+Branch `test/native-ollama-inference` adds a narrow probe for the installed
+AI wheel. Native Linux Ollama 0.40.19 loaded the exact `smollm2:135m` model
+and returned text through the public CLI; it reported zero VRAM bytes. The
+expected-GPU mode correctly rejected that result. The model's response did
+not answer the synthetic arithmetic prompt. The hardware acceptance and
+language/model quality gates are open. Vendor archives, model blobs and
+ephemeral home state were staged in scratch.
