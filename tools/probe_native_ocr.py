@@ -68,7 +68,7 @@ def prove(root, args):
         raise RuntimeError("Windows qualification requires the Basic User token")
     env = os.environ.copy()
     if os.name == "nt":
-        windows = Path(env["SystemRoot"])
+        windows = Path(os.environ["SYSTEMROOT"])
         env["PATH"] = os.pathsep.join(map(str, (windows / "System32", windows)))
     if (Path(sys.prefix) == Path(sys.base_prefix)):
         raise RuntimeError("Use a venv with the installed ContentFlow wheel")
