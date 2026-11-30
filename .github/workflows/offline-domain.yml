@@ -1,0 +1,228 @@
+name: Offline domain regression
+
+on:
+  pull_request:
+    branches: [main, design/pre-tdd-v03]
+
+permissions:
+  contents: read
+
+jobs:
+  domain:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.12.14"
+          - os: windows-latest
+            python: "3.12.10"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Exercise the standalone CLI, domain and synthetic SQLite recovery
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PIP_NO_INDEX: "1"
+        run: python -B -m unittest discover -s tests -v
+
+  signed-pair:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: greatgc-flow/Engram
+          ref: 70d6c5d0bc1e3bb477a4905be3bdb2105ba92279
+          path: _paired-engram
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12.10"
+      - name: Prepare the pinned build backend
+        run: python -m pip install --disable-pip-version-check setuptools==84.2.1
+      - name: Stage and run the signed fixture pair
+        shell: pwsh
+        env:
+          PIP_NO_INDEX: "1"
+          SOURCE_DATE_EPOCH: "1795824000"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Get-Command openssl -ErrorAction SilentlyContinue
+          if ($null -ne $tool) {
+            $openssl = $tool.Source
+          } else {
+            $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
+            $openssl = Join-Path $gitRoot 'usr/bin/openssl.exe'
+          }
+          if (!(Test-Path -LiteralPath $openssl -PathType Leaf)) { throw "OpenSSL fixture verifier unavailable" }
+          $wheelDir = Join-Path $env:RUNNER_TEMP 'contentflow-pair-wheel'
+          python -B -m pip wheel --no-index --no-build-isolation --no-deps -w $wheelDir .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheel = @(Get-ChildItem -LiteralPath $wheelDir -Filter '*.whl')
+          if ($wheel.Count -ne 1) { throw "Expected exactly one local ContentFlow wheel" }
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $wheel[0].FullName).Hash.ToLowerInvariant()
+          $output = @(python -B tools/probe_signed_engram.py --engram _paired-engram --wheel $wheel[0].FullName --wheel-sha256 $digest --openssl $openssl)
+          $output | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = $output[-1] | ConvertFrom-Json
+          if ($result.clean_recovery -ne 'PASS' -or $result.offline_patch_update -ne 'PASS' -or
+              $result.patch_plan_sha256 -notmatch '^[a-f0-9]{64}$' -or $result.recovered_file_count -lt 1 -or
+              $result.recovered_pending_minor -ne 70 -or $result.recovery_bundle_sha256 -notmatch '^[a-f0-9]{64}$') {
+            throw 'A verified clean recovery receipt is required'
+          }
+      - name: Rebuild the signed ContentFlow environment on a different Windows volume as a standard user
+        shell: pwsh
+        env:
+          PIP_NO_INDEX: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $moveHost = '4dc66673e841b43c42f60ae9af5f35760e7629b2'
+          $wp3 = '3a7e492cb529c1f8d9136fbf3804d5f6f0331f99'
+          git -C _paired-engram fetch --no-tags origin $moveHost $wp3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tree = git -C _paired-engram merge-tree --write-tree $moveHost $wp3
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40}$') { throw 'Exact compatible Engram tree unavailable' }
+          $stage = Join-Path $env:RUNNER_TEMP 'engram-cross-volume-tree'
+          $archive = Join-Path $env:RUNNER_TEMP 'engram-cross-volume-tree.tar'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          git -C _paired-engram archive --format=tar --output=$archive $tree
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar -xf $archive -C $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tool = Get-Command openssl -ErrorAction SilentlyContinue
+          if ($null -ne $tool) {
+            $openssl = $tool.Source
+          } else {
+            $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
+            $openssl = Join-Path $gitRoot 'usr/bin/openssl.exe'
+          }
+          $wheel = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'contentflow-pair-wheel') -Filter '*.whl')
+          if ($wheel.Count -ne 1) { throw 'Expected the same single signed-pair wheel' }
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $wheel[0].FullName).Hash.ToLowerInvariant()
+          $python = (Get-Command python.exe).Source
+          $probe = (Resolve-Path tools/probe_managed_move.py).Path
+          $receipt = Join-Path $stage 'contentflow-receipt.txt'
+          $done = Join-Path $stage 'contentflow-exit.txt'
+          $batch = Join-Path $stage 'contentflow-basic-user.cmd'
+          @(
+            '@echo off'
+            ('"{0}" -B "{1}" --engram "{2}" --wheel "{3}" --wheel-sha256 "{4}" --openssl "{5}" > "{6}" 2>&1' -f $python,$probe,$stage,$wheel[0].FullName,$digest,$openssl,$receipt)
+            'set "PROBE_EXIT=%ERRORLEVEL%"'
+            ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+            ('move /y "{0}.pending" "{0}" >nul' -f $done)
+            'exit /b %PROBE_EXIT%'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+          if ($LASTEXITCODE -ne 0) { throw 'Basic User launch failed' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(5)
+          while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (!(Test-Path -LiteralPath $done)) { throw 'No completed standard-user receipt' }
+          $output = @(Get-Content -LiteralPath $receipt)
+          $output | Write-Output
+          if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Standard-user native pair failed' }
+          $result = $output[-1] | ConvertFrom-Json
+          if ($result.offline_rebuild -ne 'PASS' -or $result.different_windows_volumes -cne $true -or
+              $result.effective_admin -cne $false -or $result.signed_child_effective_admin -cne $false) {
+            throw 'Explicit non-admin proof from both processes is required'
+          }
+      - name: Install and recover the signed package under a separate Windows standard user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runnerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $name = 'cf-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+          $password = 'Cf9!' + [guid]::NewGuid().ToString('N')
+          $root = Join-Path $env:RUNNER_TEMP $name
+          $inputRoot = Join-Path $root 'inputs'
+          $out = Join-Path $root 'output'
+          New-Item -ItemType Directory -Path $inputRoot, $out | Out-Null
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          $created = $false
+          try {
+            $user = New-LocalUser -Name $name -Password $secure
+            $created = $true
+            $accountSid = $user.SID.Value
+            $users = 'S-1-5-32-545'
+            $admins = 'S-1-5-32-544'
+            if (!(Get-LocalGroupMember -SID $users | Where-Object { $_.SID.Value -eq $accountSid })) {
+              Add-LocalGroupMember -SID $users -Member $user
+            }
+            if (Get-LocalGroupMember -SID $admins | Where-Object { $_.SID.Value -eq $accountSid }) {
+              throw 'The dedicated user must have standard account membership'
+            }
+            Copy-Item -LiteralPath contentflow, tools -Destination $inputRoot -Recurse
+            New-Item -ItemType Directory -Path (Join-Path $inputRoot 'design') | Out-Null
+            Copy-Item -LiteralPath design/engram-package-platform-v0.3 -Destination (Join-Path $inputRoot 'design') -Recurse
+            $engram = Join-Path $inputRoot 'Engram'
+            $archive = Join-Path $root 'engram.tar'
+            New-Item -ItemType Directory -Path $engram | Out-Null
+            git -C _paired-engram archive --format=tar --output=$archive HEAD _sys/core _sys/config _sys/defaults _sys/checks _sys/tests/fixtures/optional-pack tools/feasibility
+            if ($LASTEXITCODE -ne 0) { throw 'Could not export the pinned Engram test inputs' }
+            tar -xf $archive -C $engram
+            if ($LASTEXITCODE -ne 0) { throw 'Could not expand the pinned Engram test inputs' }
+            $wheel = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'contentflow-pair-wheel') -Filter '*.whl')
+            if ($wheel.Count -ne 1) { throw 'Expected a single pinned wheel' }
+            $localWheel = Join-Path $inputRoot $wheel[0].Name
+            Copy-Item -LiteralPath $wheel[0].FullName -Destination $localWheel
+            $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $localWheel).Hash.ToLowerInvariant()
+            $python = (Get-Command python.exe).Source
+            $tool = Get-Command openssl -ErrorAction SilentlyContinue
+            if ($null -ne $tool) {
+              $openssl = $tool.Source
+            } else {
+              $gitRoot = Split-Path (Split-Path (Get-Command git).Source)
+              $openssl = Join-Path $gitRoot 'usr/bin/openssl.exe'
+            }
+            $probe = Join-Path $inputRoot 'tools/probe_signed_engram.py'
+            & icacls.exe $root /grant ('*{0}:(OI)(CI)RX' -f $accountSid) | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant access to the fixture inputs' }
+            & icacls.exe $out /grant ('*{0}:(OI)(CI)M' -f $accountSid) | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Could not grant access to the fixture output' }
+            $start = [Diagnostics.ProcessStartInfo]::new($python)
+            $start.UserName = $name
+            $start.Domain = $env:COMPUTERNAME
+            $start.Password = $secure
+            $start.WorkingDirectory = $inputRoot
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment['TEMP'] = $out
+            $start.Environment['TMP'] = $out
+            $start.Environment['PIP_NO_INDEX'] = '1'
+            $arguments = @('-B', '-X', 'utf8', $probe, '--engram', $engram, '--wheel', $localWheel,
+                           '--wheel-sha256', $digest, '--openssl', $openssl,
+                           '--account-sid', $accountSid, '--runner-sid', $runnerSid)
+            foreach ($arg in $arguments) { $start.ArgumentList.Add($arg) }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+              $stdout = $child.StandardOutput.ReadToEndAsync()
+              $stderr = $child.StandardError.ReadToEndAsync()
+              if (!$child.WaitForExit(120000)) { throw 'Dedicated user signed fixture timed out' }
+              $output = @($stdout.GetAwaiter().GetResult().Trim() -split '\r?\n')
+              $output | Write-Output
+              if ($child.ExitCode -ne 0) {
+                $stderr.GetAwaiter().GetResult() | Write-Output
+                throw "Dedicated user signed fixture failed (exit $($child.ExitCode))"
+              }
+            } finally {
+              if (!$child.HasExited) { $child.Kill($true); $child.WaitForExit() }
+              $child.Dispose()
+            }
+            $result = $output[-1] | ConvertFrom-Json
+            if ($result.dedicated_standard_user -cne $true -or $result.clean_recovery -ne 'PASS' -or
+                $result.offline_patch_update -ne 'PASS' -or $result.patch_plan_sha256 -notmatch '^[a-f0-9]{64}$' -or
+                $result.recovered_file_count -ne 14 -or $result.recovered_pending_minor -ne 70) {
+              throw 'Expected clean recovery evidence from the distinct Windows standard user'
+            }
+          } finally {
+            if ($created) { Remove-LocalUser -Name $name }
+          }

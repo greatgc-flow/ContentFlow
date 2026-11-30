@@ -1,0 +1,78 @@
+name: Local AI package qualification
+
+on:
+  pull_request:
+    branches: [main, design/pre-tdd-v03]
+    paths:
+      - 'packs/ai/**'
+      - '.github/workflows/ai-pack-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-hindsight:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: greatgc-flow/Engram
+          ref: f1d01571de2855901f799ca05873395f96094ca3
+          path: _host-proof
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - name: Build the independent AI wheel and stage exact Windows artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'ai-pack-qualification'
+          New-Item -ItemType Directory $stage | Out-Null
+          "AI_PACK_PROOF=$stage" >> $env:GITHUB_ENV
+          $runtime = (Get-Content _host-proof/tools/feasibility/windows-python.lock.json -Raw | ConvertFrom-Json).archive
+          Invoke-WebRequest $runtime.url -OutFile (Join-Path $stage 'python.tar.gz')
+          python -m pip install --disable-pip-version-check setuptools==84.2.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m pip wheel --no-index --no-build-isolation --no-deps -w (Join-Path $stage 'ai') ./packs/ai
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PIP_CONFIG_FILE = 'NUL'
+          python -m pip --isolated --disable-pip-version-check download --no-deps --only-binary ':all:' --require-hashes --index-url https://pypi.org/simple --dest (Join-Path $stage 'vendor') -r packs/ai/validation/windows-hindsight-cp314.lock.txt
+          exit $LASTEXITCODE
+      - name: Reconstruct offline and qualify the installed AI wheel without admin rights
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = $env:AI_PACK_PROOF
+          $python = (Get-Command python.exe).Source
+          $probe = (Resolve-Path packs/ai/validation/probe_windows.py).Path
+          $hostTools = (Resolve-Path _host-proof/tools/feasibility).Path
+          $wheels = @(Get-ChildItem (Join-Path $stage 'ai') -Filter '*.whl')
+          if ($wheels.Count -ne 1) { throw 'Expected exactly one local AI wheel' }
+          $receipt = Join-Path $stage 'probe-receipt.txt'
+          $done = Join-Path $stage 'probe-exit.txt'
+          $batch = Join-Path $stage 'probe.cmd'
+          @(
+            '@echo off'
+            ('"{0}" -I -B "{1}" --archive "{2}" --wheelhouse "{3}" --ai-wheel "{4}" --host-tools "{5}" > "{6}" 2>&1' -f $python,$probe,(Join-Path $stage 'python.tar.gz'),(Join-Path $stage 'vendor'),$wheels[0].FullName,$hostTools,$receipt)
+            'set "PROBE_EXIT=%ERRORLEVEL%"'
+            ('echo %PROBE_EXIT% > "{0}.pending"' -f $done)
+            ('move /y "{0}.pending" "{0}" >nul' -f $done)
+            'exit /b %PROBE_EXIT%'
+          ) | Set-Content -LiteralPath $batch -Encoding ascii
+          & runas.exe /trustlevel:0x20000 "cmd.exe /d /c `"`"$batch`"`""
+          if ($LASTEXITCODE -ne 0) { throw 'Basic User launch failed' }
+          $deadline = [DateTime]::UtcNow.AddMinutes(9)
+          while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (!(Test-Path -LiteralPath $done)) { throw 'No completed standard-user receipt' }
+          $result = Get-Content -LiteralPath $receipt -Raw
+          $result | Write-Output
+          if ([int](Get-Content -LiteralPath $done -Raw) -ne 0) { throw 'Installed AI wheel probe failed' }
+          $proof = $result | ConvertFrom-Json
+          if ($proof.status -ne 'PASS' -or $proof.effective_admin -cne $false -or $proof.wheel_count -ne 186) {
+            throw 'Expected the standard-user AI dependency receipt'
+          }
