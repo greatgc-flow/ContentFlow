@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12.10'
-      - name: Verify and extract the pinned Windows tool bundles
+      - name: Verify and extract the pinned Windows OCR inputs
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -32,6 +32,7 @@ jobs:
           New-Item -ItemType Directory -Path $stage | Out-Null
           $poppler = Join-Path $stage 'poppler.zip'
           $tesseract = Join-Path $stage 'tesseract.exe'
+          $language = Join-Path $stage 'eng.traineddata'
           $downloads = @(
             @{
               Path = $poppler
@@ -42,6 +43,11 @@ jobs:
               Path = $tesseract
               Url = 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe'
               Sha = 'bee9e3434bd94fd65387d9be28cd467a41f61b1275383b55b0f59a1331270ae4'
+            },
+            @{
+              Path = $language
+              Url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata'
+              Sha = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
             }
           )
           foreach ($bundle in $downloads) {
@@ -49,7 +55,7 @@ jobs:
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bundle.Path).Hash -ne $bundle.Sha) {
               throw "Archive digest mismatch for $($bundle.Path)"
             }
-            Write-Output "Verified bundle digest $($bundle.Sha)"
+            Write-Output "Verified input digest $($bundle.Sha)"
           }
           $renderRoot = Join-Path $stage 'poppler'
           $ocrRoot = Join-Path $stage 'tesseract'
@@ -65,7 +71,7 @@ jobs:
           "CF_OCR_STAGE=$stage" >> $env:GITHUB_ENV
           "CF_OCR_RENDERER=$(Find-ExactFile $renderRoot 'pdftoppm.exe')" >> $env:GITHUB_ENV
           "CF_OCR_ENGINE=$(Find-ExactFile $ocrRoot 'tesseract.exe')" >> $env:GITHUB_ENV
-          "CF_OCR_LANGUAGE=$(Find-ExactFile $ocrRoot 'eng.traineddata')" >> $env:GITHUB_ENV
+          "CF_OCR_LANGUAGE=$language" >> $env:GITHUB_ENV
       - name: Build and install the standalone ContentFlow wheel
         shell: pwsh
         run: |

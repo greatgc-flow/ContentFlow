@@ -34,8 +34,8 @@ source bytes.
 
 The workflow pins the [Windows Poppler bundle](https://github.com/oschwartz10612/poppler-windows/releases/tag/v26.09.0-0)
 and the [Tesseract 5.5.3 release asset](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.3).
-It verifies both archive digests before extraction. It extracts the Tesseract
-bundle without running the installer, then uses the bundled English data. The
+It verifies archive digests before extraction. It extracts the Tesseract
+bundle without running the installer and verifies the separate [English language data](https://github.com/tesseract-ocr/tessdata_fast/blob/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata). The
 Basic User probe runs Poppler and Tesseract by absolute path with PATH scoped
 to the Windows system folders. Outputs and tool bundles stay in runner
 scratch space.

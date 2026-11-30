@@ -139,8 +139,10 @@ probe renders a synthetic PDF, recognizes only the scanned second page with
 Poppler and Tesseract, checks the review status and input evidence, and verifies
 the source bytes are unchanged. The first native Linux run passed against an
 installed wheel. The Windows workflow stages the two hash-checked bundles in
-runner scratch. It extracts the Tesseract archive and uses its English language
-data. Keep exact Windows outcomes in the draft PR before relying on them.
+runner scratch. The first Windows run extracted both archives and found no
+English language file in the Tesseract asset. The workflow now verifies the
+English data from the pinned upstream tessdata_fast revision. Exact Windows
+outcomes are recorded in the draft PR.
 
 This is partial CF-023/T-023-1 evidence at the installed adapter boundary.
 English text and a Unicode path are in scope. Upstream inspection integration,
