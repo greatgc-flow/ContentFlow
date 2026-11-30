@@ -206,3 +206,12 @@ old interpreter path. Venvs rebuilt from the same wheels passed. ContentFlow
 refuses 3.13 by `requires-python`. The AI wheel also passed on 3.13.17 and
 3.14.10. The hosted run, a Basic User token and hosts without long paths or the
 VC++ redistributable remain unverified.
+
+## Branch cleanup (2026-11-30)
+
+[#12](https://github.com/greatgc-flow/ContentFlow/pull/12) is the single
+integration PR on `design/pre-tdd-v03`. Drafts #1–#11 were closed
+because every commit is contained in it, and their branches were
+deleted. The remaining branches are `main`, the frozen design baseline
+`design/pre-tdd-v03` and `test/portable-pack-install`. Each closed PR
+keeps its page, native CI receipts and a branch restore button.
