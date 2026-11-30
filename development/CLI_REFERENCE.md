@@ -22,6 +22,9 @@ The AI pack exposes `engram-ai hindsight check-dependencies --base DIR --venv DI
 for the pinned Windows environment. `engram-ai hindsight-dependencies` remains
 available with the same options. See the [AI pack guide](../packs/ai/README.md).
 
+Ollama uses `engram-ai ollama list-models` and `engram-ai ollama generate`.
+See the [local generation guide](../packs/ai/README.md#local-ollama-text-generation) for configuration and inputs.
+
 ```sh
 contentflow workflow plan workflow.json --json
 contentflow media --help

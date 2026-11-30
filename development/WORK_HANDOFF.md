@@ -113,3 +113,20 @@ command is `workflow plan`. Media prefers `transcribe`, `synthesize` and
 AI entry uses `hindsight check-dependencies`. Compatibility tests exercise
 the previous forms against the same handlers. Hosted receipts are recorded
 in the CLI review pull request.
+
+## AI runtime checkpoint
+
+Branch `feat/local-ollama-inference` adds standalone Ollama inventory and
+single-prompt generation to the independent `engram-ai` wheel. It follows
+the Engram Rev. 0.6 T49/T50 local selection and T23 egress requirements
+in part. This increment verifies the returned cloud-disabled state and
+an explicit digest in the observed model inventory before sending the
+prompt. It does not install or supervise Ollama or claim target-model or
+OS egress qualification. The CLI keeps the Hindsight command and alias.
+
+The loopback regression first failed on the missing provider command, then
+passed inventory and inference request handling, unavailable and enabled
+cloud status, redirect refusal, changed model digest, remote aliases, and
+invalid responses. Record hosted and wheel receipts in the draft PR.
+Next gates are real local model and resource qualification, and a trusted
+Engram production catalog before automatic pack updates may apply.
