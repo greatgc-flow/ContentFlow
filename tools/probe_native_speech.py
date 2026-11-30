@@ -109,8 +109,21 @@ def prove(root, args):
         resample_for_whisper(root / f"audio {language} 한글.wav", sample)
         input_sha = digest(sample)
         model = pinned(model_path)
-        recognized = invoke("transcribe", sample, "--sha256", input_sha, "--language", language,
-                            "--engine", *whisper_engine, "--model", *model)
+        try:
+            recognized = invoke("transcribe", sample, "--sha256", input_sha, "--language", language,
+                                "--engine", *whisper_engine, "--model", *model)
+        except RuntimeError as exc:
+            if "invalid Whisper segment offsets" not in str(exc):
+                raise
+            (root / "vendor.wav").write_bytes(sample.read_bytes())
+            subprocess.run([str(args.whisper), "--no-gpu", "--no-fallback", "--threads", "2", "--language", language,
+                            "--model", str(model_path), "--file", "vendor.wav", "--output-json", "--output-file",
+                            "vendor"], cwd=root, env=env, check=True, capture_output=True, timeout=30)
+            raw = json.loads((root / "vendor.json").read_bytes())
+            offsets = [segment["offsets"] for segment in raw["transcription"]]
+            with wave.open(str(sample), "rb") as audio:
+                frames = audio.getnframes()
+            raise RuntimeError(f"Unexpected native {language} offsets for {frames} frames at 16000 Hz: {offsets}") from exc
         words = " ".join(part["text"] for part in recognized["segments"])
         observed = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", words.lower()))
         expected = re.findall(r"[^\W_]+", _SCRIPT[language].lower())
