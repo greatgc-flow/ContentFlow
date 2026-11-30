@@ -55,6 +55,8 @@ jobs:
             }
             Write-Output "$name $($receipt.packages.$name.sha256) $($relocation.outcome)"
           }
+          if ($receipt.together.status -ne 'PASS') { throw 'Both packages failed in one environment' }
+          Write-Output "together $($receipt.together.status)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

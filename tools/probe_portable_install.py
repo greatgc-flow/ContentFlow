@@ -154,6 +154,21 @@ def _checks(name, venv, cwd, env):
             "ok": own_ok and sibling_ok and all(c["ok"] for c in commands.values())}
 
 
+def _together(python, venv, wheels, cwd, env):
+    """Install every built wheel into one venv and run each package's commands there."""
+    for argv in ([python, "-B", "-m", "venv", venv],
+                 [_bin(venv, "python"), "-B", "-m", "pip", "install", "--no-index", "--no-deps", *wheels]):
+        result = _run(argv, env=build_env())
+        if result.returncode:
+            return {"status": "INSTALL_FAILED", "detail": _tail(result)}
+    commands = {}
+    for name, spec in PACKAGES.items():
+        for label, (args, valid) in spec["commands"].items():
+            result = _run([_bin(venv, spec["script"]), *args], cwd=cwd, env=env)
+            commands[f"{spec['script']} {label}"] = result.returncode == 0 and valid(result.stdout)
+    return {"status": "PASS" if all(commands.values()) else "CHECKS_FAILED", "commands": commands}
+
+
 def _windows_facts(base_prefix):
     import ctypes
     import winreg
@@ -241,6 +256,10 @@ def run(python, out, packages, setuptools_wheel=None):
         if entry["status"] == "PASS":
             installed[name] = wheel.name
     receipt["longest_path_chars"] = max(len(str(path)) for path in root.rglob("*"))
+    if len(installed) == len(PACKAGES):
+        # Both packages side by side in one environment, as a managed pairing would load them.
+        receipt["together"] = _together(python, out / "combined env",
+                                        [wheels / name for name in installed.values()], cwd, env)
 
     moved = out / MOVED
     moved.parent.mkdir()
@@ -268,7 +287,8 @@ def run(python, out, packages, setuptools_wheel=None):
     receipt["relocation"]["longest_path_chars"] = max(len(str(path)) for path in moved.rglob("*"))
     if WINDOWS:
         receipt["windows"] = _windows_facts(info["base_prefix"])
-    passed = len(installed) == len(packages) and all(
+    together = receipt.get("together", {"status": "PASS"})["status"] == "PASS"
+    passed = len(installed) == len(packages) and together and all(
         r["outcome"] != "FAIL" and r["wheel_sha256_unchanged"] for r in receipt["relocation"]["packages"].values())
     receipt["result"] = "PASS" if passed else "FAIL"
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

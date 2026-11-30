@@ -101,3 +101,11 @@ digests from the local 3.12.14 run (`4863fc4d…bb53d` and
 `97b45225…bfe36e`) and the `REBUILD_REQUIRED_AND_PASSED` relocation
 outcome. On the same head, the domain, signed-pair, Hindsight, OCR and
 speech jobs also passed.
+
+## Both packages in one environment
+
+The probe also installs both wheels into one venv (`combined env`) and
+runs all four console commands from it. The native Windows 11 run on
+CPython 3.12.14 recorded `together: PASS` with the same wheel digests.
+Each separate venv still refuses the sibling import, so the packages
+work alone and side by side.
