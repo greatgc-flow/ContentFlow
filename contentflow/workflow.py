@@ -58,9 +58,11 @@ def plan(document):
         by_key[key] = step
         producers.update(dict.fromkeys(step["outputs"], key))
     graph = {k: set(s["depends_on"]) for k, s in by_key.items()}
-    for parents in graph.values():
-        if not parents <= by_key.keys():
-            raise ValueError("missing dependency")
+    for key, parents in graph.items():
+        missing = parents - by_key.keys()
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise ValueError(f"missing dependency for step {key}: {names}")
     sorter = TopologicalSorter(graph)
     try:
         sorter.prepare()
@@ -75,7 +77,7 @@ def plan(document):
             for name in by_key[key]["inputs"]:
                 owner = producers.get(name)
                 if owner not in reachable or (by_key[owner]["optional"] and not by_key[key]["optional"]):
-                    raise ValueError("input has no guaranteed upstream producer")
+                    raise ValueError(f"input has no guaranteed upstream producer for step {key}: {name}")
             ancestors[key] = reachable
         order.extend(ready)
         sorter.done(*ready)

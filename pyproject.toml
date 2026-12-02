@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "contentflow"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 description = "Standalone offline workflow planning and synthetic evidence previews"
 requires-python = ">=3.12,<3.13"
@@ -17,4 +17,4 @@ contentflow = "contentflow.__main__:main"
 packages = ["contentflow"]
 
 [tool.setuptools.package-data]
-contentflow = ["fixtures/*.csv"]
+contentflow = ["fixtures/*.csv", "tools.json"]

@@ -12,6 +12,21 @@ NOW = datetime(2026, 11, 28, tzinfo=timezone.utc)
 LATER = NOW + timedelta(days=1)
 
 
+def test_sources_init_help_mentions_asset_store():
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import pytest
+
+    from contentflow.__main__ import main
+
+    stdout = StringIO()
+    with redirect_stdout(stdout), pytest.raises(SystemExit) as exc:
+        main(["sources", "init", "--help"])
+    assert exc.value.code == 0
+    assert "assets init" in stdout.getvalue()
+
+
 class SourceRecoveryTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -115,6 +130,61 @@ class SourceRecoveryTests(unittest.TestCase):
                     checkpoint(store, self.base / "bypass")
             self.assertEqual(restore_sources(live, snapshot, restored, NOW), ())
         self.assertFalse((self.base / "bypass").exists())
+
+    def test_sources_show_returns_current_revision_without_writing(self):
+        import json
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        from contentflow.__main__ import main
+        from contentflow.assets import SOURCE_DB
+        from contentflow.sources import SourceLedger, _connect
+
+        def run(action, *extra, root=self.root, workspace=self.workspace, expected_exit=0):
+            stdout, stderr = StringIO(), StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = main(["sources", action, str(root), "--workspace-id", str(workspace),
+                             *map(str, extra)])
+            self.assertEqual(code, expected_exit, stderr.getvalue())
+            return json.loads((stderr if code else stdout).getvalue())
+
+        def show(source, **kwargs):
+            with patch("contentflow.sources._connect", wraps=_connect) as connect:
+                result = run("show", source, **kwargs)
+                for call in connect.call_args_list:
+                    self.assertEqual(call.args[1], "ro")
+                return result
+
+        missing = self.base / "missing"
+        for root in (missing, self.root):
+            self.assertEqual(show(self.first, root=root, expected_exit=2)["status"], "INVALID_INPUT")
+        self.assertFalse(missing.exists())
+        self.assertFalse((self.root / SOURCE_DB).exists())
+
+        with SourceLedger.create(self.root, self.workspace) as ledger:
+            self.add(ledger, self.first, self.first_digest)
+            record = ledger.latest(self.first)
+        before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        current = show(self.first)
+        self.assertEqual(current["status"], "FOUND")
+        self.assertEqual(current["record"], record)
+        self.assertEqual(show(self.second)["status"], "NOT_FOUND")
+        foreign = show(self.first, workspace=uuid4(), expected_exit=2)
+        self.assertEqual(foreign["status"], "INVALID_INPUT")
+        self.assertIn("identity", foreign["reason"])
+        self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}, before)
+
+        revised = run("record", self.first, "--sha256", self.second_digest,
+                      "--expected", current["record"]["revision"],
+                      "--acquired-at", NOW.isoformat(), "--retain-until", LATER.isoformat(),
+                      "--license-ref", "fixture-license")
+        self.assertEqual(revised["revision"], current["record"]["revision"] + 1)
+        current = show(self.first)
+        self.assertEqual(current["record"]["revision"], revised["revision"])
+        self.assertEqual(current["record"]["digest"], self.second_digest)
+        run("retire", self.first, "--expected", current["record"]["revision"])
+        self.assertEqual(show(self.first)["status"], "NOT_FOUND")
 
     def test_standalone_cli_source_round_trip(self):
         import os

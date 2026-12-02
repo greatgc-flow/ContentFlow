@@ -1,6 +1,5 @@
 """Consistent, self-contained checkpoints of a workspace's asset index and objects."""
 from contextlib import closing, contextmanager
-import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +9,7 @@ from tempfile import TemporaryDirectory
 from .assets import (DATABASE, MAX_ASSET, SOURCE_DB, _check_digest, _connect, _directory,
                      _flush_directory, _kind, _validate, _verified)
 from .domain import MAX_BYTES, canonical, decode
+from .media_io import file_sha256
 
 MARKER = "checkpoint.json"
 SCHEMA_VERSION = "asset-checkpoint-v1"
@@ -18,8 +18,7 @@ SCHEMA_VERSION = "asset-checkpoint-v1"
 def _file_hash(path):
     if _kind(path) != "file":
         raise ValueError(f"expected a checkpoint file: {path.name}")
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    return file_sha256(path)
 
 
 def _put_file(path, data):

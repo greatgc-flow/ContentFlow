@@ -9,7 +9,8 @@ from .sources import SourceLedger, checkpoint_sources, restore_sources
 def register(parser):
     actions = parser.add_subparsers(dest="source_action", required=True, metavar="ACTION")
     summaries = {
-        "init": "create an empty source ledger",
+        "init": "create an empty source ledger after running assets init",
+        "show": "show the active source revision",
         "record": "record a source revision and its rights",
         "retire": "mark a source revision as retired",
         "checkpoint": "write a checkpoint of eligible source records",
@@ -18,10 +19,11 @@ def register(parser):
     for action, summary in summaries.items():
         command = actions.add_parser(action, help=summary, description=summary.capitalize() + ".")
         command.add_argument("root", type=Path, metavar="DIR",
-                             help="new ledger directory" if action == "init" else "current source ledger directory")
+                             help="existing asset store directory" if action == "init" else "current source ledger directory")
         command.add_argument("--workspace-id", type=UUID, required=True, help="workspace UUID of the source ledger")
-        if action in ("record", "retire"):
+        if action in ("show", "record", "retire"):
             command.add_argument("source", type=UUID, metavar="SOURCE_ID", help="source UUID")
+        if action in ("record", "retire"):
             command.add_argument("--expected", type=int, required=True,
                                  help="expected current revision (0 for a new source)" if action == "record"
                                  else "expected current revision")
@@ -45,7 +47,12 @@ def run(args):
     if action == "init":
         with SourceLedger.create(args.root, args.workspace_id):
             return {"status": "INITIALIZED"}
-    with SourceLedger.open(args.root, args.workspace_id) as ledger:
+    with SourceLedger.open(args.root, args.workspace_id, read_only=action == "show") as ledger:
+        if action == "show":
+            record = ledger.latest(args.source)
+            if record is None:
+                return {"status": "NOT_FOUND"}
+            return {"status": "FOUND", "record": record}
         if action == "record":
             rights = ("read", "backup") if args.allow_backup else ("read",)
             revision = ledger.record(args.source, args.expected, digest=args.sha256,

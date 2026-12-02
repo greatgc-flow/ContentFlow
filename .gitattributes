@@ -7,6 +7,7 @@ packs/ai/validation/windows-hindsight-cp314.lock.txt -text
 
 # Packaged sources use LF in every checkout so release wheels are byte-identical.
 contentflow/**/*.py text eol=lf
+contentflow/tools.json text eol=lf
 packs/ai/engram_ai/**/*.py text eol=lf
 LICENSE text eol=lf
 packs/ai/LICENSE text eol=lf

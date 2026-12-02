@@ -1,5 +1,5 @@
 """Bounded local file and process helpers for ContentFlow media adapters."""
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import os
 from pathlib import Path
 import re
@@ -21,6 +21,11 @@ def local_file(value):
     if not path.is_file():
         raise ValueError("expected a regular file")
     return path
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def read(path, limit):

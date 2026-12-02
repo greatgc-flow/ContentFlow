@@ -92,6 +92,39 @@ class DomainTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_workflow_errors_name_step_and_missing_dependency_or_input(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import BytesIO, StringIO
+        from unittest.mock import patch
+
+        from contentflow.__main__ import main
+
+        workflow = json.loads(WORKFLOW.read_bytes())
+        workflow["workflow_id"] = "private-fixture-value"
+        step = workflow["steps"][-1]
+        step["inputs"] = ["missing-caption"]
+        for dependencies, missing, prefix in (
+            (["missing-render"], "missing-render", "missing dependency"),
+            (step["depends_on"], "missing-caption", "input has no guaranteed upstream producer"),
+        ):
+            with self.subTest(missing=missing):
+                step["depends_on"] = dependencies
+                stdout, stderr = StringIO(), StringIO()
+                with (patch("contentflow.__main__.Path") as path,
+                      patch("subprocess.Popen") as process,
+                      redirect_stdout(stdout), redirect_stderr(stderr)):
+                    path.return_value.open.return_value = BytesIO(json.dumps(workflow).encode())
+                    code = main(["workflow", "plan", "workflow.json", "--json"])
+                self.assertEqual(code, 2)
+                self.assertEqual(stdout.getvalue(), "")
+                process.assert_not_called()
+                response = json.loads(stderr.getvalue())
+                self.assertEqual(response["status"], "INVALID_INPUT")
+                self.assertTrue(response["reason"].startswith(prefix))
+                self.assertIn(step["key"], response["reason"])
+                self.assertIn(missing, response["reason"])
+                self.assertNotIn("private-fixture-value", stderr.getvalue())
+
     def test_standalone_public_dry_run_does_not_write(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
         with tempfile.TemporaryDirectory() as tmp:

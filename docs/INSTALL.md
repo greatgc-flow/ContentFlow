@@ -96,7 +96,35 @@ For later AI examples, use the full path to your venv's `Scripts\engram-ai.exe` 
 
 ## Get only the tools you need
 
-Install tools, language files, voices, fonts and models separately. Keep each executable with its accompanying DLLs. The basic ContentFlow preview and both apps' help commands need only Python.
+Use the Windows x64 catalog to find and install tools for the features you use. The basic ContentFlow preview and both apps' help commands need only Python.
+
+```powershell
+contentflow tools list
+contentflow tools install poppler
+contentflow tools check poppler
+contentflow tools path poppler pdftoppm
+```
+
+The default storage is the ContentFlow pack's tools folder under the Engram shim or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` to use another folder. A managed version becomes visible after hash verification and a staging canary. Its `.contentflow-tool.json` receipt records the artifact, declared bins and SHA-256 hashes of all managed files. Keep the local tools directory and its receipts under your control.
+
+For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. `list` reports which versions have receipts. `check` and `path` verify all managed files in the catalog version if it has a receipt, or in the newest receipted version otherwise. Both commands direct you to `contentflow tools install ID` if verification fails. Keep extra DLLs, executables, manifests and `.local` entries out of directories that hold managed bins. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `path` and `remove` print manual instructions for link entries.
+
+`contentflow tools remove ID --version V` moves that receipted version intact to `.retired` inside the tools directory. Omit `--version` to retire all receipted versions of that tool. ContentFlow prints the destination, which you can delete yourself.
+
+Run `contentflow tools install ID` or `contentflow tools update ID` to repair the current version if a managed file is missing or changed, or if its receipt lists only bins. Repair verifies the replacement before moving the old tree intact to `.retired`. If repair is interrupted, close any programs using the tool and retry `contentflow tools install ID`. Add `--from FILE` to use a verified local artifact. If the old version was already retired, its files are still in `.retired`. If ContentFlow reports an unrecognized destination, move it aside before retrying. To finish an interrupted multi-version removal, rerun the same remove command.
+
+`path` returns the selected managed bin's path and hash as two tab-separated fields. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
+
+```powershell
+$renderer = (contentflow tools path poppler pdftoppm) -split "\t", 2
+$tesseract = (Get-Command tesseract.exe -CommandType Application).Source
+$engine = @($tesseract, (Get-FileHash -Algorithm SHA256 -LiteralPath $tesseract).Hash.ToLowerInvariant())
+$languageData = (contentflow tools path tessdata-eng) -split "\t", 2
+$pdfHash = (Get-FileHash -Algorithm SHA256 -LiteralPath .\scan.pdf).Hash.ToLowerInvariant()
+contentflow media ocr-page .\scan.pdf --sha256 $pdfHash --inspection .\inspection.json --page 2 --renderer @renderer --engine @engine --language-data @languageData
+```
+
+For transcription, use `contentflow tools path whisper-cpp` for `--engine` and `contentflow tools path whisper-model-base` for `--model`. Use the manual download links below if you already manage tools yourself or a catalog artifact is pending. Keep each executable with its accompanying DLLs.
 
 | To do this | Get these tools | How the app finds them |
 | --- | --- | --- |
@@ -112,13 +140,33 @@ ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR st
 
 | Need | Tool or download | How it fits |
 | --- | --- | --- |
-| Convert documents to Markdown or text | [markitdown-gc](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
-| Check a PDF before OCR | `pdftotext` and `pdfinfo` from the same [third-party Windows Poppler build](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
-| Convert Office or HWP files to PDF before OCR | [LibreOffice](https://www.libreoffice.org/), [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word), or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or Word for Office files. Use Hancom Office for HWP or HWPX. Export from the original app when exact layout matters. |
-| Convert between document formats | [Pandoc](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
-| Inspect image or media metadata | [ExifTool](https://exiftool.org/) | Read embedded metadata before using the file. |
-| Transcribe long recordings or use a GPU | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
-| Draw diagrams or charts for a video | [Graphviz](https://graphviz.org/) or [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli) | Export a diagram or chart as an image for the video. |
+| Convert documents to Markdown or text | `contentflow tools install markitdown-gc` or [manual download](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
+| Check a PDF before OCR | `contentflow tools install poppler` or [manual download](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
+| Convert Office or HWP files to PDF before OCR | `contentflow tools install libreoffice` for [manual setup](https://www.libreoffice.org/), or [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word) or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or Word for Office files. Use Hancom Office for HWP or HWPX. Export from the original app when exact layout matters. |
+| Convert between document formats | `contentflow tools install pandoc` or [manual download](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
+| Inspect image or media metadata | Engram's ExifTool or [manual download](https://exiftool.org/) | Read embedded metadata before using the file. |
+| Transcribe long recordings or use a GPU | `contentflow tools install faster-whisper` or [manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
+| Draw diagrams or charts for a video | `contentflow tools install graphviz` or [manual download](https://graphviz.org/). Use `contentflow tools install mermaid-cli` for [manual setup](https://github.com/mermaid-js/mermaid-cli) with Node from Engram or your own setup. | Export a diagram or chart as an image for the video. |
+
+For markitdown-gc and faster-whisper, create and activate a separate venv for each tool, then run the matching command. These manual pip commands pin the named tools and resolve unpinned transitive dependencies from PyPI. The managed ContentFlow catalog does not verify those dependencies.
+
+```powershell
+python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12
+python -m pip install --index-url https://pypi.org/simple faster-whisper==1.2.1
+```
+
+With the markitdown-gc venv active, `contentflow tools check markitdown-gc` calls `markitdown-gc --version`. Faster-whisper is a Python library, so its check reports `manual; not checked`.
+
+### Install or update everything
+
+```powershell
+contentflow tools install --all
+contentflow tools install --group ocr --group speech
+contentflow tools update --all
+```
+
+Install all companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips current versions and prints manual setup instructions for link entries at the end.
+Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to receipted tools. An upgrade publishes the new version only after its staging canary passes and keeps older versions in place. Retire an older version with the command printed by the upgrade.
 
 ## Try a feature
 
@@ -195,7 +243,7 @@ The AI pack checks cloud status and the model digest before sending the prompt. 
 
 | Task | What to do |
 | --- | --- |
-| Update an Engram-managed pack | Update Engram first with `engram update --without-pack`. Reopen its terminal, close the app and approve the patch in `engram update`. Engram downloads a missing archive if the catalog supplies a URL. For offline updates, place the verified ZIP in the pack cache first. [PowerShell copy commands](https://github.com/greatgc-flow/Engram/blob/main/docs/packs_guide.md#update-a-pack) |
+| Update an Engram-managed pack | Update Engram first with `engram update --without-pack` and reopen its terminal. For a compatible patch, close the app and approve the patch in `engram update`. Engram downloads a missing archive if the catalog supplies a URL. For offline patches, place the verified ZIP in the pack cache first. [PowerShell copy commands](https://github.com/greatgc-flow/Engram/blob/main/docs/packs_guide.md#update-a-pack)<br><br>For the ContentFlow 0.1.0 to 0.2.0 upgrade, `engram update --check` or `engram pack install contentflow` reports `MIGRATION_REQUIRED` with the signed catalog URL, expected size and SHA-256.<br>1. Download the ZIP from that URL. While 0.1.0 is still installed, run `engram pack install contentflow --verify-only --from PATH`, replacing `PATH` with the downloaded ZIP path.<br>2. After verification succeeds, close ContentFlow and run `engram pack remove contentflow`. This retains workspace data.<br>3. Run `engram pack install contentflow --from PATH` with the same ZIP. |
 | Remove an Engram-managed pack | Close the app. Preview with `engram pack remove contentflow --dry-run`, then run `engram pack remove contentflow`. Use `ai` for Local AI. This keeps pack data for reinstall. Use an Engram version that includes `pack remove`. |
 | Update or remove a standalone app | For an update, repeat the standalone steps with the new wheel and a fresh venv. To remove the app, delete its venv after closing it. Keep your projects, inputs, outputs and models in separate folders. |
 | Install offline | Download and verify the ZIPs, Python if needed, and any feature tools and data on a connected computer. Copy them locally. The standalone pip commands use only the wheel. Engram needs the matching approved pack ZIP and compatible managed Python. If Python is missing, put the exact archive Engram requests in `<Engram root>\_sys\data\setup-files\python-archives`. Stage Ollama and its chosen model before going offline. |

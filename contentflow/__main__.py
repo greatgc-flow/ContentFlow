@@ -25,12 +25,13 @@ def main(argv=None):
     preview = brief.add_subparsers(required=True, metavar="ACTION").add_parser(
         "preview", help="calculate an unreviewed brief from the bundled sample")
     preview.add_argument("--json", action="store_true", help="print the full brief as JSON")
-    from . import assets_cli, media, outbox_cli, sources_cli, workspace_cli
+    from . import assets_cli, media, outbox_cli, sources_cli, tools_cli, workspace_cli
     assets_cli.register(commands.add_parser("assets", help="manage the local asset store and its checkpoints"))
     sources_cli.register(commands.add_parser("sources", help="record source rights, revisions and retention"))
     outbox_cli.register(commands.add_parser("outbox", help="checkpoint and review local delivery state"))
     workspace_cli.register(commands.add_parser("workspace", help="checkpoint or review combined workspace recovery"))
     media.register(commands.add_parser("media", help="run local OCR and speech tools"))
+    tools_cli.register(commands.add_parser("tools", help="manage optional content tools"))
 
     workflow = commands.add_parser("workflow", help="validate a workflow and show its step order")
     workflow_plan = workflow.add_subparsers(required=True, metavar="ACTION").add_parser(
@@ -43,6 +44,8 @@ def main(argv=None):
     run.add_argument("--dry-run", action="store_true", required=True, help="confirm preview-only operation")
     run.add_argument("--json", action="store_true", help="print the plan as JSON")
     args = parser.parse_args(argv)
+    if args.command == "tools":
+        return tools_cli.run(args)
     envelope = {"request_id": str(uuid4()), "warnings": []}
     local_commands = {"assets": assets_cli.run, "sources": sources_cli.run,
                       "outbox": outbox_cli.run, "workspace": workspace_cli.run, "media": media.run}
