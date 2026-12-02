@@ -202,7 +202,7 @@ The AI pack checks cloud status and the model digest before sending the prompt. 
 
 ## Report what you tried
 
-Field reports help verify real-scan OCR, Korean speech quality, narration, installs and updates, and Ollama generation on Windows. These remain unverified. [Open a field report](https://github.com/greatgc-flow/ContentFlow/issues/new?template=field-report.yml)
+Field reports show how ContentFlow works with real files on real computers. Real-scan OCR, Korean speech quality and Ollama generation on Windows are still unverified. Narration, installs and updates were tested only with synthetic inputs and hosted CI. [Open a field report](https://github.com/greatgc-flow/ContentFlow/issues/new?template=field-report.yml)
 
 Run this in the PowerShell session you used for the feature. For a standalone CLI outside your PATH, run `--version` using its full path in the venv.
 
