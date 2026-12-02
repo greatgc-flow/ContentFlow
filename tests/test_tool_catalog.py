@@ -10,10 +10,12 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import sleep
 import unittest
 from unittest.mock import patch
 from urllib.request import Request
-from zipfile import ZipFile, ZipInfo
+from urllib.parse import urlsplit
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from contentflow import tool_catalog, tools_cli
 from contentflow.__main__ import main
@@ -59,7 +61,17 @@ class ToolCatalogTests(unittest.TestCase):
 
     def assert_clean(self):
         self.assertFalse(self.destination.exists())
-        self.assertEqual(list(self.root.iterdir()) if self.root.exists() else [], [])
+        self.assertEqual(list(self.root.rglob("*.partial")), [])
+        self.assertEqual(list(self.root.rglob("*.staging")), [])
+
+    def test_link_download_host_matches_homepage_or_is_explained(self):
+        for tool in tool_catalog.catalog().values():
+            if tool["kind"] != "link":
+                continue
+            with self.subTest(tool=tool["id"]):
+                host = urlsplit(tool["url"]).hostname
+                if host != urlsplit(tool["homepage"]).hostname:
+                    self.assertIn(host, tool["notes"])
 
     def test_bundled_windows_catalog_shape_and_ownership(self):
         entries = tool_catalog.catalog()
@@ -117,7 +129,7 @@ class ToolCatalogTests(unittest.TestCase):
         executable = self.destination / "bin/fake.exe"
         self.assertTrue(executable.is_file())
         self.assertTrue((self.destination / "bin/support.dll").is_file())
-        self.assertEqual(list(self.root.iterdir()), [self.root / "fake"])
+        self.assertEqual(set(self.root.iterdir()), {self.root / "fake", self.root / ".locks"})
         self.assertEqual(self.cli(tool, "path", "fake", "fake")[1],
                          f"{executable}\t{sha256(executable.read_bytes()).hexdigest()}")
         report = self.cli(tool, "list", "--json")
@@ -130,6 +142,9 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertFalse(destination.exists())
         self.assertEqual(destination, self.destination)
         self.assertTrue((staged / "bin/fake.exe").is_file())
+        self.assertEqual(json.loads((staged / tools_cli.OWNER_MARKER).read_text(encoding="utf-8")), {
+            "id": "fake", "version": "1.0", "sha256": sha256((self.scratch / "fixture.zip").read_bytes()).hexdigest(),
+        })
         os.rename(staged, destination)
 
     def test_refuses_bad_hash_oversize_and_tbd_before_extraction(self):
@@ -159,6 +174,20 @@ class ToolCatalogTests(unittest.TestCase):
                 self.assertIn("unsafe", error)
                 self.assert_clean()
 
+    def test_refuses_excessive_zip_member_count_and_uncompressed_size(self):
+        source = self.scratch / "fixture.zip"
+        with ZipFile(source, "w", compression=ZIP_DEFLATED) as archive:
+            archive.writestr("bin/fake.exe", b"a" * 8192)
+            archive.writestr("bin/support.dll", b"fixture")
+        size = source.stat().st_size
+        tool = entry(sha256=sha256(source.read_bytes()).hexdigest(), size=size, max_bytes=size)
+        for cap, expected in [(1, "member count limit"), (100_000, "uncompressed size limit")]:
+            with self.subTest(cap=cap), patch.object(tools_cli, "MAX_ZIP_MEMBERS", cap):
+                code, _, error = self.cli(tool, "install", "fake", "--from", source)
+                self.assertEqual(code, 2)
+                self.assertIn(expected, error)
+                self.assert_clean()
+
     def test_file_install_path_and_integrity_canary(self):
         source = self.scratch / "source"
         source.write_bytes(b"fixture data")
@@ -185,19 +214,41 @@ class ToolCatalogTests(unittest.TestCase):
             self.assertEqual(self.cli(tool, "check"), (0, f"fake OK\t{executable}\tfixture 1.0", ""))
         self.assertFalse(self.root.exists())
 
-    def test_zip_canary_uses_absolute_path_and_reports_timeout(self):
+    def test_zip_canary_uses_absolute_path_and_redirects_to_file(self):
         source, tool = self.archive()
         self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
         executable = self.destination / "bin/fake.exe"
-        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
-            [], 0, stdout="fixture 1.0\n"
-        )) as run:
+        def start(argv, **options):
+            self.assertEqual(argv, [executable, "--version"])
+            self.assertFalse(options["shell"])
+            self.assertEqual(options["stderr"], subprocess.STDOUT)
+            options["stdout"].write(b"fixture 1.0\n")
+            return popen.return_value
+
+        with patch.object(subprocess, "Popen", side_effect=start) as popen:
+            process = popen.return_value.__enter__.return_value
+            process.returncode = 0
             self.assertEqual(self.cli(tool, "check", "fake"), (0, f"fake OK\t{executable}\tfixture 1.0", ""))
-        self.assertEqual(run.call_args.args[0], [executable, "--version"])
-        self.assertFalse(run.call_args.kwargs["shell"])
-        self.assertEqual(run.call_args.kwargs["timeout"], 5)
-        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired([executable], 5)):
-            self.assertEqual(self.cli(tool, "check", "fake")[0], 1)
+            process.wait.assert_called_once_with(timeout=5)
+
+    def test_canary_timeout_kills_sleeping_child(self):
+        executable = Path(sys.executable).resolve()
+        ready, survived = self.scratch / "child-ready", self.scratch / "child-survived"
+        child = (f"from pathlib import Path; import time; Path({str(ready)!r}).touch(); "
+                 f"time.sleep(4); Path({str(survived)!r}).touch()")
+        parent = (f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-I', '-c', {child!r}]); "
+                  "print('fixture 1.0', flush=True); time.sleep(30)")
+        tool = entry("link", executable.name, canary={
+            "argv": [executable.name, "-I", "-c", parent],
+            "expect_regex": r"^fixture 1\.0$", "timeout_sec": 3,
+        })
+        with patch.dict(os.environ, {"PATH": str(executable.parent)}):
+            code, output, _ = self.cli(tool, "check", "fake")
+        self.assertEqual(code, 1)
+        self.assertIn("fixture 1.0 (timed out after 3s", output)
+        self.assertTrue(ready.is_file())
+        sleep(4)
+        self.assertFalse(survived.exists())
 
     def test_remove_limits_deletion_to_the_tool_tree(self):
         source, tool = self.archive()
@@ -210,8 +261,38 @@ class ToolCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside tools-dir"):
             tools_cli.remove_tool(self.root, {"id": "../outside"})
         self.assertEqual(self.cli(tool, "remove", "fake")[0], 0)
-        self.assertEqual(list(self.root.iterdir()), [neighbor])
+        self.assertEqual(set(self.root.iterdir()), {neighbor, self.root / ".locks"})
         self.assertTrue(outside.is_dir())
+
+    def test_remove_refuses_links_and_unowned_versions(self):
+        self.destination.mkdir(parents=True)
+        tool = entry("link")
+        code, _, error = self.cli(tool, "remove", "fake")
+        self.assertEqual(code, 2)
+        self.assertIn("is a link entry", error)
+        code, _, error = self.cli(entry(), "remove", "fake")
+        self.assertEqual(code, 2)
+        self.assertIn("no owned versions", error)
+        source, tool = self.archive()
+        old_tool = tool | {"version": "0.9"}
+        self.assertEqual(self.cli(old_tool, "install", "fake", "--from", source)[0], 0)
+        self.assertEqual(self.cli(tool, "remove", "fake")[0], 0)
+        self.assertFalse((self.destination.parent / "0.9").exists())
+        self.assertTrue(self.destination.is_dir())
+
+    def test_busy_tool_rejects_install_and_remove_then_cleans_stale_staging(self):
+        source, tool = self.archive()
+        stale = self.root / ".locks/fake.staging"
+        with tools_cli.tool_lock(self.root, "fake"):
+            (stale / "staged").mkdir(parents=True)
+            (stale / "artifact.partial").touch()
+            for args in [("install", "fake", "--from", source), ("remove", "fake")]:
+                code, _, error = self.cli(tool, *args)
+                self.assertEqual(code, 2)
+                self.assertIn("another tools command is using fake", error)
+                self.assertTrue((stale / "artifact.partial").is_file())
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        self.assertFalse(stale.exists())
 
     def test_tools_directory_precedence_uses_engram_shim_layout(self):
         pack_sys = self.scratch / "renamed-system"
@@ -229,20 +310,33 @@ class ToolCatalogTests(unittest.TestCase):
         relative = "venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"
         tool = entry("pip", relative)
         python = self.destination / relative
+        fail_install = True
 
-        def create_venv(argv, **_):
+        def create_venv(argv, **options):
             if argv[0] == sys.executable:
                 python.parent.mkdir(parents=True)
                 python.touch()
                 return
-            self.assertEqual(argv, [python, "-I", "-m", "pip", "--isolated", "install", "fake==1.0"])
-            raise subprocess.CalledProcessError(1, argv)
+            self.assertEqual(argv, [python, "-I", "-m", "pip", "--isolated", "install", "--index-url",
+                                    "https://pypi.org/simple", "--only-binary=:all:", "fake==1.0"])
+            self.assertEqual(options["env"]["PIP_CONFIG_FILE"], os.devnull)
+            self.assertTrue((self.destination / tools_cli.PIP_PENDING).is_file())
+            if fail_install:
+                raise subprocess.CalledProcessError(1, argv)
 
         with patch.object(subprocess, "run", side_effect=create_venv) as run:
             self.assertEqual(self.cli(tool, "install", "fake")[0], 2)
         self.assertEqual(run.call_args_list[0].args[0],
                          [sys.executable, "-I", "-m", "venv", self.destination / "venv"])
         self.assertFalse(self.destination.exists())
+        self.destination.mkdir()
+        tools_cli.write_marker(self.destination, tool)
+        (self.destination / tools_cli.PIP_PENDING).touch()
+        fail_install = False
+        with patch.object(subprocess, "run", side_effect=create_venv):
+            self.assertEqual(self.cli(tool, "install", "fake")[0], 0)
+        self.assertTrue(tools_cli.owns_version(self.destination, "fake"))
+        self.assertFalse((self.destination / tools_cli.PIP_PENDING).exists())
 
     def test_download_and_redirects_offline(self):
         source, tool = self.archive()

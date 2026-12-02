@@ -1,19 +1,25 @@
 """Install and use optional tools in ContentFlow-owned directories."""
+from contextlib import contextmanager
+import errno
 import json
 import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryFile
 from zipfile import BadZipFile, ZipFile
 
 from . import media_io, tool_catalog
 
 PIP_READY = ".installed"
+OWNER_MARKER = ".contentflow-tool.json"
+PIP_PENDING = ".contentflow-installing"
+MAX_ZIP_MEMBERS = 100_000
 WINDOWS_RESERVED = getattr(ntpath, "isreserved", lambda name: PureWindowsPath(name).is_reserved())
 
 
@@ -57,16 +63,22 @@ def safe_parts(name):
     return parts
 
 
-def extract_zip(artifact, destination):
+def extract_zip(artifact, destination, max_bytes):
     with ZipFile(artifact) as archive:
+        members = archive.infolist()
+        if len(members) > min(MAX_ZIP_MEMBERS, max_bytes // 30):
+            raise ValueError("ZIP exceeds member count limit")
+        if sum(member.file_size for member in members) > 8 * max_bytes:
+            raise ValueError("ZIP exceeds uncompressed size limit")
         seen = set()
-        for member in archive.infolist():
+        for member in members:
             name = member.orig_filename
             directory = name.endswith("/")
             parts = safe_parts(name.removesuffix("/"))
             key = tuple(part.casefold() for part in parts)
             mode = stat.S_IFMT(member.external_attr >> 16)
-            if (key in seen or member.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            if (key[0] in {OWNER_MARKER, PIP_PENDING} or key in seen
+                    or member.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     or mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG)):
                 raise ValueError(f"unsafe or duplicate ZIP member: {name!r}")
             seen.add(key)
@@ -100,12 +112,79 @@ def bin_path(entry, directory, selector=None):
 def installed(entry, directory):
     try:
         if entry["kind"] == "pip":
-            media_io.local_file(directory / PIP_READY)
+            require_pip_ready(directory)
         for name in entry["bins"]:
             bin_path(entry, directory, name)
         return True
     except (OSError, ValueError):
         return False
+
+
+def require_pip_ready(directory):
+    if (directory / PIP_PENDING).exists():
+        raise ValueError("pip tool installation is incomplete")
+    # Older pip versions used a separate ready file.
+    marker = OWNER_MARKER if (directory / OWNER_MARKER).exists() else PIP_READY
+    media_io.local_file(directory / marker)
+
+
+def write_marker(directory, entry):
+    owner = {key: entry[key] for key in ("id", "version", "sha256")}
+    with (directory / OWNER_MARKER).open("x", encoding="utf-8") as stream:
+        json.dump(owner, stream)
+
+
+def owns_version(directory, tool_id):
+    try:
+        path = media_io.local_file(directory / OWNER_MARKER)
+        owner = json.loads(media_io.read(path, 4096))
+    except (ValueError, FileNotFoundError):
+        return False
+    return (isinstance(owner, dict) and owner.get("id") == tool_id
+            and owner.get("version") == directory.name
+            and isinstance(owner.get("sha256"), str)
+            and re.fullmatch(r"[a-f0-9]{64}|TBD", owner["sha256"]) is not None)
+
+
+def tool_directory(root, tool_id):
+    target = root / tool_id
+    if target.resolve().parent != root:
+        raise ValueError("tool directory is outside tools-dir")
+    return media_io.local_path(target)
+
+
+@contextmanager
+def tool_lock(root, tool_id):
+    locks = media_io.local_path(root / ".locks")
+    locks.mkdir(parents=True, exist_ok=True)
+    lock = media_io.local_path(locks / f"{tool_id}.lock")
+    # Keep the lock file in place so all callers lock the same file.
+    with lock.open("a+b") as stream:
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                raise
+            raise ValueError(f"another tools command is using {tool_id}") from exc
+        yield
+
+
+@contextmanager
+def tool_staging(root, target):
+    scratch = media_io.local_path(root / ".locks" / f"{target.name}.staging")
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    try:
+        yield scratch
+    finally:
+        if scratch.exists():
+            shutil.rmtree(scratch)
 
 
 def install_tool(entry, root, directory, source):
@@ -115,77 +194,109 @@ def install_tool(entry, root, directory, source):
     if kind == "link":
         print(f"{entry['title']}: {entry['homepage']}\n{entry['notes']}")
         return
-    if kind in {"zip", "file"} and not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]):
-        raise ValueError(f"{entry['id']} requires a verified catalog SHA-256 (current: {entry['sha256']})")
-    media_io.local_path(directory)
-    if directory.exists():
-        if not installed(entry, directory):
-            raise ValueError(f"incomplete tool directory at {directory}; run tools remove {entry['id']} before retrying")
-        if source is not None:
-            install_artifact(entry, root, directory, source)
-    elif kind == "pip":
-        install_pip(entry, directory)
-    else:
-        install_artifact(entry, root, directory, source)
+    tool_id = entry["id"]
+    target = tool_directory(root, tool_id)
+    with tool_lock(root, tool_id), tool_staging(root, target) as scratch:
+        if kind in {"zip", "file"} and not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]):
+            raise ValueError(f"{tool_id} requires a verified catalog SHA-256 (current: {entry['sha256']})")
+        media_io.local_path(directory)
+        if kind == "pip" and (directory / PIP_PENDING).is_file() and owns_version(directory, tool_id):
+            directory.rename(scratch)
+            shutil.rmtree(scratch)
+        if directory.exists():
+            if not installed(entry, directory) or not owns_version(directory, tool_id):
+                raise ValueError(f"incomplete or unowned tool directory at {directory}; move it aside before retrying")
+        elif kind == "pip":
+            install_pip(entry, directory, scratch)
+        if kind in {"zip", "file"} and (source is not None or not directory.exists()):
+            install_artifact(entry, directory, source, scratch)
     print(f"{entry['id']} {entry['version']}: {directory}")
 
 
-def install_pip(entry, directory):
+def install_pip(entry, directory, staged):
     # Venv console launchers embed absolute paths, so build at the final location.
-    directory.mkdir(parents=True)
+    staged.mkdir()
+    write_marker(staged, entry)
+    (staged / PIP_PENDING).touch(exist_ok=False)
+    directory.parent.mkdir(exist_ok=True)
+    staged.rename(directory)
     try:
         venv = directory / "venv"
         subprocess.run([sys.executable, "-I", "-m", "venv", venv], check=True)
         python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         subprocess.run([python, "-I", "-m", "pip", "--isolated", "install",
-                        f"{entry['id']}=={entry['version']}"], check=True)
+                        "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
+                        f"{entry['id']}=={entry['version']}"], check=True,
+                       env=os.environ | {"PIP_CONFIG_FILE": os.devnull})
         for name in entry["bins"]:
             bin_path(entry, directory, name)
-        (directory / PIP_READY).touch(exist_ok=False)
+        (directory / PIP_PENDING).unlink()
     except BaseException:
-        shutil.rmtree(directory)
+        directory.rename(staged)
         raise
 
 
-def install_artifact(entry, root, directory, source):
-    root.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".tool-", dir=root) as scratch:
-        partial = Path(scratch) / "artifact.partial"
-        with partial.open("xb") as target:
-            if source is None:
-                digest, size = tool_catalog.download(entry["url"], entry["max_bytes"], target)
-            else:
-                with media_io.local_file(source).open("rb") as stream:
-                    digest, size = tool_catalog.copy_artifact(stream, entry["max_bytes"], target)
-        if digest != entry["sha256"] or size != entry.get("size", size):
-            raise ValueError(f"artifact hash or size mismatch for {entry['id']}")
-        staged = Path(scratch) / "staged"
-        staged.mkdir()
-        if entry["kind"] == "zip":
-            extract_zip(partial, staged)
+def install_artifact(entry, directory, source, scratch):
+    scratch.mkdir()
+    partial = scratch / "artifact.partial"
+    with partial.open("xb") as target:
+        if source is None:
+            digest, size = tool_catalog.download(entry["url"], entry["max_bytes"], target)
         else:
-            path = staged.joinpath(*safe_parts(entry["bins"][0]))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            partial.rename(path)
-        for name in entry["bins"]:
-            bin_path(entry, staged, name)
-        media_io.local_path(directory)
-        directory.parent.mkdir(exist_ok=True)
-        if not directory.exists():
+            with media_io.local_file(source).open("rb") as stream:
+                digest, size = tool_catalog.copy_artifact(stream, entry["max_bytes"], target)
+    if digest != entry["sha256"] or size != entry.get("size", size):
+        raise ValueError(f"artifact hash or size mismatch for {entry['id']}")
+    if directory.exists():
+        return
+    staged = scratch / "staged"
+    staged.mkdir()
+    if entry["kind"] == "zip":
+        extract_zip(partial, staged, entry["max_bytes"])
+    else:
+        path = staged.joinpath(*safe_parts(entry["bins"][0]))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial.rename(path)
+    for name in entry["bins"]:
+        bin_path(entry, staged, name)
+    write_marker(staged, entry)
+    directory.parent.mkdir(exist_ok=True)
+    staged.rename(directory)
+
+
+def run_canary(path, arguments, timeout):
+    with TemporaryFile(mode="w+b") as output:
+        with subprocess.Popen([path, *arguments], cwd=path.parent, stdin=subprocess.DEVNULL,
+                              stdout=output, stderr=subprocess.STDOUT, shell=False,
+                              start_new_session=os.name != "nt") as process:
+            timeout_detail = ""
             try:
-                staged.rename(directory)
-            except OSError:
-                if not installed(entry, directory):
-                    raise
-        elif not installed(entry, directory):
-            raise ValueError(f"destination already exists: {directory}")
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timeout_detail = f"timed out after {timeout}s"
+                if os.name == "nt":
+                    taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
+                    try:
+                        subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)], check=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                    except (OSError, subprocess.SubprocessError):
+                        process.kill()
+                        timeout_detail += ", taskkill could not stop the process tree"
+                else:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                process.wait()
+        output.seek(0)
+        return process.returncode, output.read().decode("utf-8", errors="replace").splitlines(), timeout_detail
 
 
 def check_tool(entry, directory):
     path = "-"
     try:
         if entry["kind"] == "pip":
-            media_io.local_file(directory / PIP_READY)
+            require_pip_ready(directory)
         canary = entry["canary"]
         if entry["kind"] == "file":
             path = bin_path(entry, directory)
@@ -202,29 +313,38 @@ def check_tool(entry, directory):
         if any("{bin_dir}" in arg for arg in arguments):
             bin_dir = bin_path(entry, directory).parent
             arguments = [arg.replace("{bin_dir}", str(bin_dir)) for arg in arguments]
-        result = subprocess.run([path, *arguments], cwd=path.parent, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
-                                errors="replace", timeout=canary["timeout_sec"], shell=False)
-        lines = result.stdout.splitlines()
+        timeout = canary["timeout_sec"]
+        returncode, lines, timeout_detail = run_canary(path, arguments, timeout)
         match = next((line.strip() for line in lines if re.search(canary["expect_regex"], line)), "")
-        ok = result.returncode == 0 and bool(match)
+        ok = not timeout_detail and returncode == 0 and bool(match)
         detail = match or next((line.strip() for line in lines if line.strip()), "no version output")
-        if not ok:
-            detail += f" (exit {result.returncode}, expected {canary['expect_regex']})"
+        if timeout_detail:
+            detail += f" ({timeout_detail})"
+        elif not ok:
+            detail += f" (exit {returncode}, expected {canary['expect_regex']})"
         print(f"{entry['id']} {'OK' if ok else 'FAIL'}\t{path}\t{detail}")
         return ok
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError) as exc:
         print(f"{entry['id']} FAIL\t{path}\t{exc}")
         return False
 
 
 def remove_tool(root, entry):
-    target = media_io.local_path(root / entry["id"])
-    if target.resolve().parent != root:
-        raise ValueError("tool directory is outside tools-dir")
-    if target.exists():
-        shutil.rmtree(target)
-    print(f"Removed local versions of {entry['id']}")
+    tool_id = entry["id"]
+    target = tool_directory(root, tool_id)
+    if entry["kind"] == "link":
+        raise ValueError(f"{tool_id} is a link entry and must be removed manually")
+    with tool_lock(root, tool_id), tool_staging(root, target) as scratch:
+        if target.exists():
+            versions = [version for version in target.iterdir() if owns_version(version, tool_id)]
+            if not versions:
+                raise ValueError(f"no owned versions of {tool_id} at {target}")
+            for version in versions:
+                version.rename(scratch)
+                shutil.rmtree(scratch)
+            if not any(target.iterdir()):
+                target.rmdir()
+    print(f"Removed local versions of {tool_id}")
 
 
 def run(args):
@@ -258,7 +378,7 @@ def run(args):
                 install_tool(entry, root, directory, args.source)
             elif action == "path":
                 if entry["kind"] == "pip":
-                    media_io.local_file(directory / PIP_READY)
+                    require_pip_ready(directory)
                 path = bin_path(entry, directory, args.bin)
                 print(f"{path}\t{media_io.file_sha256(path)}")
             else:

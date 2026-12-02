@@ -62,7 +62,7 @@
     "id": "tesseract",
     "title": "Tesseract OCR",
     "version": "5.5.3",
-    "homepage": "https://github.com/UB-Mannheim/tesseract/wiki",
+    "homepage": "https://github.com/tesseract-ocr/tesseract/releases",
     "license": "Apache-2.0",
     "kind": "link",
     "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe",
@@ -82,7 +82,7 @@
     "used_by": [
       "media ocr-page --engine"
     ],
-    "notes": "Install the UB Mannheim Windows x64 build manually. Put tesseract.exe on PATH for tools check and path."
+    "notes": "Install with this official installer (https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe). Put tesseract.exe on PATH for tools check and path."
   },
   {
     "id": "tessdata-eng",
@@ -309,7 +309,7 @@
       "timeout_sec": 15
     },
     "used_by": [],
-    "notes": "Install the supported Windows x64 release manually for office document conversion. Put its program directory on PATH for tools check and path."
+    "notes": "The Document Foundation hosts the Windows x64 installers at download.documentfoundation.org. Install LibreOffice manually. Put its program directory on PATH for tools check and path."
   },
   {
     "id": "faster-whisper",
@@ -361,6 +361,6 @@
       "timeout_sec": 15
     },
     "used_by": [],
-    "notes": "Manually install @mermaid-js/mermaid-cli with npm. Engram already supplies Node. The check uses Node and the global npm installation next to mmdc.cmd."
+    "notes": "The GitHub project distributes the CLI through www.npmjs.com. Install @mermaid-js/mermaid-cli manually with npm. Engram already supplies Node. The check uses Node and the global npm installation next to mmdc.cmd."
   }
 ]

@@ -105,9 +105,9 @@ contentflow tools check poppler
 contentflow tools path poppler pdftoppm
 ```
 
-The default storage is the ContentFlow pack's tools folder when launched by the Engram shim, or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` on each command to use another folder. Use `contentflow tools remove ID` to remove all locally managed versions of one tool.
+The default storage is the ContentFlow pack's tools folder when launched by the Engram shim, or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` on each command to use another folder. `contentflow tools remove ID` deletes versions with a ContentFlow ownership marker. Remove manually installed tools and older unmarked versions by hand.
 
-For ZIPs and data files, `install --from FILE` uses the same catalog SHA-256 and size limit as a download. Entries with a `TBD` hash require a catalog refresh before installation. The `pip` entries use one dedicated venv per tool version. Pip pins the named package version and resolves dependencies from the index without hash enforcement. The `link` entries print manual install instructions. Add those tools to PATH for `check` and `path`.
+For ZIPs and data files, `install --from FILE` uses the same catalog SHA-256 and size limit as a download. Entries with a `TBD` hash require a catalog refresh before installation. The `pip` entries use one dedicated venv per tool version. Pip pins the named package version and resolves dependencies as wheels from PyPI without hash pinning. The `link` entries print manual install instructions. Add those tools to PATH for `check` and `path`.
 
 After moving the tools directory, use `tools remove ID` and `tools install ID` to recreate each `pip` tool's venv at the new location.
 
