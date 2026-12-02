@@ -25,7 +25,7 @@
       "media ocr-plan --inspection",
       "media ocr-page --inspection"
     ],
-    "notes": "Run python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12 in its own venv. Dependencies resolve from PyPI without pins. Activate the venv for tools check and path. Use the standalone conversion command to prepare PDF inspection."
+    "notes": "Run python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12 in its own venv. Dependencies resolve from PyPI without pins. Activate the venv for tools check. Use the standalone conversion command to prepare PDF inspection."
   },
   {
     "id": "poppler",
@@ -82,7 +82,7 @@
     "used_by": [
       "media ocr-page --engine"
     ],
-    "notes": "Install with this official installer (https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe). Put tesseract.exe on PATH for tools check and path."
+    "notes": "Install with this official installer (https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe). Put tesseract.exe on PATH for tools check."
   },
   {
     "id": "tessdata-eng",
@@ -213,7 +213,7 @@
       "media synthesize --engine",
       "media synthesize --voice-data"
     ],
-    "notes": "Install the Windows MSI manually. Keep its espeak-ng-data folder and put espeak-ng.exe on PATH for tools check and path."
+    "notes": "Install the Windows MSI manually. Keep its espeak-ng-data folder and put espeak-ng.exe on PATH for tools check."
   },
   {
     "id": "ffmpeg",
@@ -318,7 +318,7 @@
       "timeout_sec": 15
     },
     "used_by": [],
-    "notes": "The Document Foundation hosts the Windows x64 installers at download.documentfoundation.org. Install LibreOffice manually. Put its program directory on PATH for tools check and path."
+    "notes": "The Document Foundation hosts the Windows x64 installers at download.documentfoundation.org. Install LibreOffice manually. Put its program directory on PATH for tools check."
   },
   {
     "id": "faster-whisper",

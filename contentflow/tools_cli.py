@@ -1,6 +1,7 @@
 """Install and use optional tools in ContentFlow-owned directories."""
 from contextlib import contextmanager
 import errno
+from http.client import HTTPException
 import json
 import ntpath
 import os
@@ -20,7 +21,7 @@ from . import media_io, tool_catalog
 RECEIPT = ".contentflow-tool.json"
 MAX_ZIP_MEMBERS = 100_000
 WINDOWS_RESERVED = getattr(ntpath, "isreserved", lambda name: PureWindowsPath(name).is_reserved())
-TOOL_ERRORS = (OSError, ValueError, BadZipFile, RuntimeError, subprocess.CalledProcessError)
+TOOL_ERRORS = (OSError, ValueError, HTTPException, BadZipFile, RuntimeError, subprocess.CalledProcessError)
 
 
 def register(parser):
@@ -159,6 +160,10 @@ def installed_version(entry, target):
     return max(candidates, default=None, key=lambda row: ((row[1] / RECEIPT).stat().st_mtime_ns, row[1].name))
 
 
+def missing_bin(receipt, directory):
+    return next((name for name in receipt["bins"] if not directory.joinpath(*safe_parts(name)).is_file()), None)
+
+
 def link_on_path(entry, directory):
     try:
         for name in entry["bins"]:
@@ -220,19 +225,24 @@ def install_tool(entry, root, directory, source=None, *, update=False):
     target = tool_directory(root, tool_id)
     with tool_lock(root, tool_id):
         previous = installed_version(entry, target)
-        if previous and previous[1] == directory:
+        missing = missing_bin(*previous) if previous else None
+        same_version = previous is not None and previous[1] == directory
+        if same_version and missing is None:
             if source is not None:
                 with media_io.local_file(source).open("rb") as stream:
                     verify_artifact(entry, tool_catalog.copy_artifact(stream, entry["max_bytes"]))
             return "current"
         if update and previous is None:
             return "not installed"
+        if missing is not None:
+            print(f"{tool_id} {previous[0]['version']} broken (missing {missing})")
+        repair = same_version and missing is not None
         media_io.local_path(directory)
-        if directory.exists():
+        if directory.exists() and not repair:
             raise ValueError(f"tool directory has no valid receipt at {directory}. Move it aside before installing")
-        install_version(entry, directory, source)
+        install_version(entry, directory, source, repair=repair)
         print(f"{tool_id} {entry['version']}: {directory}")
-        if previous:
+        if previous and not same_version:
             version = previous[0]["version"]
             print(f"older version {version} kept; run `contentflow tools remove {tool_id} --version {version}` to retire it")
     return "updated" if update else "installed"
@@ -244,7 +254,7 @@ def verify_artifact(entry, result):
         raise ValueError(f"artifact hash or size mismatch for {entry['id']}")
 
 
-def install_version(entry, directory, source):
+def install_version(entry, directory, source, *, repair=False):
     if not is_digest(entry["sha256"]):
         raise ValueError(f"{entry['id']} requires a verified catalog SHA-256 (current: {entry['sha256']})")
     directory.parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +284,15 @@ def install_version(entry, directory, source):
         pending = work / RECEIPT
         pending.write_text(json.dumps(receipt), encoding="utf-8")
         pending.rename(staged / RECEIPT)
-        staged.rename(directory)
+        retired = retire_version(directory) if repair else None
+        try:
+            staged.rename(directory)
+        except OSError:
+            if retired is not None:
+                retired.rename(directory)
+            raise
+        if retired is not None:
+            print(f"Previous files kept at {retired}. You may delete them.")
 
 
 def run_canary(path, arguments, timeout):
@@ -388,23 +406,28 @@ def check_installed(entry, receipt, directory):
     return True
 
 
+def retire_version(directory):
+    retired = media_io.local_path(directory.parents[1] / ".retired")
+    retired.mkdir(exist_ok=True)
+    destination = retired / f"{directory.parent.name}-{directory.name}-{time_ns()}"
+    if destination.exists():
+        raise ValueError(f"retirement destination already exists at {destination}")
+    return directory.rename(destination)
+
+
 def remove_tool(root, entry, version=None):
     tool_id = entry["id"]
     if entry["kind"] == "link":
-        raise ValueError(f"{tool_id} is a link entry and must be removed manually")
+        show_link(entry)
+        return
     target = tool_directory(root, tool_id)
     with tool_lock(root, tool_id):
         selected = [path for receipt, path in versions(target, tool_id)
                     if version is None or receipt["version"] == version]
         if not selected:
             raise ValueError(f"no matching receipted versions of {tool_id} at {target}")
-        retired = media_io.local_path(root / ".retired")
-        retired.mkdir(exist_ok=True)
         for directory in selected:
-            destination = retired / f"{tool_id}-{directory.name}-{time_ns()}"
-            if destination.exists():
-                raise ValueError(f"retirement destination already exists at {destination}")
-            directory.rename(destination)
+            destination = retire_version(directory)
             print(f"Retired {tool_id} {directory.name} to {destination}. You may delete it.")
 
 
@@ -436,6 +459,8 @@ def list_status(entry, target):
     version = selected[0]["version"] if selected else None
     if version is None:
         status = "not installed"
+    elif (missing := missing_bin(*selected)) is not None:
+        status = f"broken (missing {missing})"
     elif version == entry["version"]:
         status = "current"
     else:
@@ -450,6 +475,9 @@ def run(args):
         tool_id = getattr(args, "id", None)
         if tool_id is not None and tool_id not in catalog:
             raise ValueError(f"unknown tool ID: {tool_id}")
+        if action in {"path", "remove"} and catalog[tool_id]["kind"] == "link":
+            show_link(catalog[tool_id])
+            return 0
         root = tools_directory(args.tools_dir)
         entries = [catalog[tool_id]] if tool_id is not None else catalog.values()
         groups = getattr(args, "group", None)
@@ -488,16 +516,11 @@ def run(args):
             if action == "install":
                 install_tool(entry, root, directory, args.source)
             elif action == "path":
-                if entry["kind"] == "link":
-                    print(f"{tool_id} (not managed)", file=sys.stderr)
-                    path = bin_path(entry, directory, args.bin)
-                    digest = media_io.file_sha256(path)
-                else:
-                    selected = installed_version(entry, directory.parent)
-                    if selected is None:
-                        raise ValueError(f"no receipted version of {tool_id} is installed")
-                    receipt, directory = selected
-                    path, digest = verify_bin(receipt, directory, args.bin)
+                selected = installed_version(entry, directory.parent)
+                if selected is None:
+                    raise ValueError(f"no receipted version of {tool_id} is installed")
+                receipt, directory = selected
+                path, digest = verify_bin(receipt, directory, args.bin)
                 print(f"{path}\t{digest}")
             else:
                 remove_tool(root, entry, args.version)

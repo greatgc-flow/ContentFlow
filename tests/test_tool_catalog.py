@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import csv
 from hashlib import sha256
+from http.client import IncompleteRead
 from io import BytesIO, StringIO
 import json
 import os
@@ -44,7 +45,7 @@ def entry(kind="zip", name="bin/fake.exe", **fields):
 
 class ToolCatalogTests(unittest.TestCase):
     def setUp(self):
-        self.scratch = Path(self.enterContext(TemporaryDirectory()))
+        self.scratch = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.root = self.scratch / "tool storage"
         self.destination = self.root / "fake/1.0"
         self.enterContext(patch.object(tools_cli, "run_canary", side_effect=self.fake_canary))
@@ -241,8 +242,6 @@ class ToolCatalogTests(unittest.TestCase):
             self.assertEqual(self.cli(tool, "install", "fake"),
                              (0, "Fixture tool: https://example.invalid/\nUse the fixture tool.", ""))
             self.assertEqual(self.cli(tool, "check"), (0, f"fake (not managed) found\t{executable}\tfixture 1.0", ""))
-            self.assertEqual(self.cli(tool, "path", "fake"),
-                             (0, f"{executable}\t{sha256(executable.read_bytes()).hexdigest()}", "fake (not managed)"))
         self.assertFalse(self.root.exists())
 
     def test_link_version_drift_is_informational_and_uses_console_script(self):
@@ -345,10 +344,11 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.assertTrue(unowned.is_dir())
 
-    def test_remove_refuses_links(self):
-        code, _, error = self.cli(entry("link"), "remove", "fake")
-        self.assertEqual(code, 2)
-        self.assertIn("is a link entry", error)
+    def test_path_and_remove_show_link_guidance(self):
+        for action in ("path", "remove"):
+            with self.subTest(action=action):
+                self.assertEqual(self.cli(entry("link"), action, "fake"),
+                                 (0, "Fixture tool: https://example.invalid/\nUse the fixture tool.", ""))
         self.assertFalse(self.root.exists())
 
     def test_busy_tool_rejects_install_and_remove(self):
@@ -402,6 +402,50 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertIn(f"another 1.0: {self.root / 'another/1.0'}\nManual tool: {manual['homepage']}", output)
         self.assertIn(manual["notes"], output)
         self.assertTrue(output.endswith("installed=1, current=1, skipped-link=1, failed=1"))
+
+    def test_batch_reports_truncated_download_and_continues(self):
+        source, tool = self.archive()
+        payload = source.read_bytes()
+        truncated = tool | {"id": "truncated", "url": "https://example.invalid/truncated/1.0"}
+
+        def download(url, limit, target):
+            if url == truncated["url"]:
+                target.write(payload[:12])
+                raise IncompleteRead(payload[:12], len(payload) - 12)
+            return tool_catalog.copy_artifact(BytesIO(payload), limit, target)
+
+        with patch.object(tool_catalog, "download", side_effect=download):
+            code, output, error = self.cli([truncated, tool], "install", "--all")
+        self.assertEqual(code, 2)
+        self.assertIn("tools: truncated: IncompleteRead", error)
+        self.assertIn("installed=1, current=0, skipped-link=0, failed=1", output)
+        self.assertTrue(self.destination.is_dir())
+        self.assertEqual(list((self.root / "truncated").iterdir()), [])
+
+    def test_missing_receipted_bin_can_be_repaired_by_install_and_update(self):
+        name = "bin/second.exe"
+        source, tool = self.archive(name)
+        tool["bins"].append(name)
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        binary, user_file = self.destination / name, self.destination / "user.txt"
+        for command in (("install", "fake", "--from", source), ("update", "fake")):
+            with self.subTest(command=command[0]), self.stub_download(source):
+                binary.unlink()
+                user_file.write_text(command[0], encoding="utf-8")
+                self.assertIn(f"broken (missing {name})", self.cli(tool, "list")[1])
+                with patch.object(tools_cli, "run_canary", return_value=(1, [], "")):
+                    self.assertEqual(self.cli(tool, *command)[0], 2)
+                self.assertTrue(user_file.is_file())
+                self.assertFalse(binary.exists())
+                with patch.object(tools_cli, "run_canary", side_effect=self.fake_canary) as canary:
+                    code, output, error = self.cli(tool, *command)
+                self.assertEqual((code, error), (0, ""))
+                canary.assert_called_once()
+                self.assertIn(f"broken (missing {name})", output)
+                self.assertIn("\tcurrent\t", self.cli(tool, "list")[1])
+                self.assertTrue(binary.is_file())
+                self.assertIn(command[0], {path.read_text(encoding="utf-8")
+                                           for path in (self.root / ".retired").glob("fake-1.0-*/user.txt")})
 
     def test_install_groups_run_once_in_catalog_order_and_exclude_other_groups(self):
         source, tool = self.archive()

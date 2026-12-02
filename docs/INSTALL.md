@@ -107,15 +107,16 @@ contentflow tools path poppler pdftoppm
 
 The default storage is the ContentFlow pack's tools folder under the Engram shim or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` to use another folder. A managed version becomes visible after hash verification and a staging canary. Its `.contentflow-tool.json` receipt records the artifact and bin SHA-256 hashes. Folders without a valid receipt stay untouched and outside CLI inventory.
 
-For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. Link entries print manual instructions. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `check` and `path` label these tools `not managed`.
+For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. `list` reports `broken (missing BIN)` if a receipted file is missing. `install` or `update` can repair that version through the staging canary and move the previous files to `.retired`. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `path` and `remove` print manual instructions for link entries.
 
 `contentflow tools remove ID --version V` moves that receipted version intact to `.retired` inside the tools directory. Omit `--version` to retire all receipted versions of that tool. ContentFlow prints the destination, which you can delete yourself.
 
-`path` checks the selected managed bin against its receipt and returns its path and hash as two tab-separated fields. The `not managed` notice for a PATH tool goes to stderr. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
+`path` checks the selected managed bin against its receipt and returns its path and hash as two tab-separated fields. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
 
 ```powershell
 $renderer = (contentflow tools path poppler pdftoppm) -split "\t", 2
-$engine = (contentflow tools path tesseract) -split "\t", 2
+$tesseract = (Get-Command tesseract.exe -CommandType Application).Source
+$engine = @($tesseract, (Get-FileHash -Algorithm SHA256 -LiteralPath $tesseract).Hash.ToLowerInvariant())
 $languageData = (contentflow tools path tessdata-eng) -split "\t", 2
 $pdfHash = (Get-FileHash -Algorithm SHA256 -LiteralPath .\scan.pdf).Hash.ToLowerInvariant()
 contentflow media ocr-page .\scan.pdf --sha256 $pdfHash --inspection .\inspection.json --page 2 --renderer @renderer --engine @engine --language-data @languageData
@@ -163,7 +164,7 @@ contentflow tools update --all
 ```
 
 Install all companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips current versions and prints manual setup instructions for link entries at the end.
-Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to tools with valid receipts. An update publishes the new version only after its staging canary passes and keeps all previous versions in place. Retire a previous version with the command printed by the update.
+Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to tools with valid receipts. An upgrade publishes the new version only after its staging canary passes and keeps older versions in place. Retire an older version with the command printed by the upgrade.
 
 ## Try a feature
 
