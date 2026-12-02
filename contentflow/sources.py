@@ -56,7 +56,7 @@ class SourceLedger:
                 raise
 
     @classmethod
-    def open(cls, root: Path, workspace: UUID):
+    def open(cls, root: Path, workspace: UUID, *, read_only=False):
         owner = _identity(workspace)
         _directory(root)
         path = root / SOURCE_DB
@@ -69,9 +69,10 @@ class SourceLedger:
                     or db.execute("SELECT id FROM owner").fetchall() != [(owner,)]):
                 raise ValueError("unexpected source ledger identity")
 
-        with closing(_connect(path, "ro")) as read_only:
-            validate(read_only)
-        db = _connect(path, "rw")
+        if not read_only:
+            with closing(_connect(path, "ro")) as probe:
+                validate(probe)
+        db = _connect(path, "ro" if read_only else "rw")
         try:
             validate(db)
             return cls(root, workspace, db)

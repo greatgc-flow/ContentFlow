@@ -15,13 +15,31 @@ Use `engram help` for the portable environment, runtime and package lifecycle.
 | `media` | `ocr-plan`, `ocr-page`, `transcribe`, `synthesize`, `voice-digest` | Select a PDF page, run local OCR or speech operations, or fingerprint voice data. Synthesis writes a new WAV. |
 | `tools` | `list`, `install`, `update`, `check`, `path`, `remove` | Manage the optional Windows x64 companion tools and find tool files for media commands. |
 | `assets` | `init`, `add`, `checkpoint`, `verify`, `restore` | Manage an asset-only store and verify or restore its checkpoint. |
-| `sources` | `init`, `record`, `retire`, `checkpoint`, `restore` | Track local source revisions and rights. Apply current ledger policy during restore. |
-| `outbox` | `checkpoint`, `restore-review`, `inspect-review` | Capture or read sealed review JSON for a local outbox. A review carries no authority to send. |
+| `sources` | `init`, `show`, `record`, `retire`, `checkpoint`, `restore` | Track local source revisions and rights. Apply current ledger policy during restore. |
+| `outbox` | `checkpoint`, `restore-review`, `inspect-review` | Checkpoint a fixture outbox and review its recovery state locally. |
 | `workspace` | `checkpoint`, `restore-review`, `inspect` | Coordinate source and outbox checkpoint directories and review bundles. |
 
 New media commands accept the source hash as `--sha256 SHA256`.
 The legacy forms `media stt FILE SHA256`, `media tts FILE SHA256`,
 `media tts-data-digest DIR` and `run --workflow FILE --dry-run` remain available.
+
+## Source revisions
+
+Run `contentflow assets init DIR` before `contentflow sources init DIR --workspace-id UUID`.
+`contentflow sources show DIR --workspace-id UUID SOURCE_ID` reads the existing
+ledger and returns JSON with status `FOUND` and the active `record`, or
+`NOT_FOUND` if the source is absent or retired. Use `record.revision` as
+`--expected` for the next `record` or `retire` command.
+
+## Fixture outbox recovery
+
+| Action | Existing input |
+| --- | --- |
+| `contentflow outbox checkpoint OUTBOX_DB CHECKPOINT --workspace-id UUID` | The fixture outbox SQLite database. |
+| `contentflow outbox restore-review OUTBOX_DB CHECKPOINT DEST --workspace-id UUID` | The fixture outbox SQLite database and its checkpoint JSON file. |
+| `contentflow outbox inspect-review REVIEW` | The fixture outbox review JSON file. |
+
+A review carries no authority to send.
 
 ## Companion tools
 

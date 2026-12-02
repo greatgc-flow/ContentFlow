@@ -8,6 +8,31 @@ from contentflow.outbox import FixtureOutbox
 from test_outbox import A, B, BOUND, CAP, WS
 
 
+def test_outbox_help_names_fixture_scope_and_existing_inputs(capsys):
+    from unittest.mock import patch
+
+    import pytest
+
+    from contentflow.__main__ import main
+
+    options = (
+        ([], ("fixture outbox", "checkpoint", "restore-review", "inspect-review")),
+        (["checkpoint"], ("fixture outbox", "existing fixture outbox SQLite database")),
+        (["restore-review"], ("fixture outbox", "existing fixture outbox SQLite database",
+                              "existing fixture outbox checkpoint JSON file")),
+        (["inspect-review"], ("fixture outbox", "existing fixture outbox review JSON file")),
+    )
+    with patch("sqlite3.connect") as connect:
+        for args, expected in options:
+            with pytest.raises(SystemExit) as exc:
+                main(["outbox", *args, "--help"])
+            assert exc.value.code == 0
+            help_text = " ".join(capsys.readouterr().out.split())
+            for phrase in expected:
+                assert phrase in help_text
+        connect.assert_not_called()
+
+
 class OutboxRecoveryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
