@@ -1,4 +1,5 @@
 # ContentFlow and Local AI command guide
+For Windows setup and first commands, see [Install and use ContentFlow](../docs/INSTALL.md).
 
 Run `contentflow --help` for ContentFlow groups or `engram-ai --help` for the
 independent Local AI pack. Each group and action has its own `--help` screen.

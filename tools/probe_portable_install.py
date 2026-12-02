@@ -80,7 +80,8 @@ def require_new_directory(path):
 
 
 def build_env():
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")
+           and k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
     return env | {"PIP_NO_INDEX": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
                   "PIP_CONFIG_FILE": os.devnull, "SOURCE_DATE_EPOCH": SOURCE_DATE_EPOCH}
 
@@ -107,15 +108,18 @@ def _incompatible(result):
     return "requires a different python" in (result.stdout + result.stderr).lower()
 
 
-def _build(python, name, spec, out, wheels):
+def _build(python, name, spec, out, wheels, *, source_date_epoch=SOURCE_DATE_EPOCH):
     src = out / "src" / name
     src.mkdir(parents=True)
     shutil.copy2(spec["source"] / "pyproject.toml", src)
+    license_file = spec["source"] / "LICENSE"
+    if license_file.is_file():
+        shutil.copy2(license_file, src)
     shutil.copytree(spec["source"] / spec["module"], src / spec["module"],
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     before = set(wheels.glob("*.whl"))
     result = _run([python, "-B", "-m", "pip", "wheel", "--no-index", "--no-build-isolation", "--no-deps",
-                   "-w", wheels, src], env=build_env())
+                   "-w", wheels, src], env=build_env() | {"SOURCE_DATE_EPOCH": str(source_date_epoch)})
     built = sorted(set(wheels.glob("*.whl")) - before)
     if result.returncode or len(built) != 1:
         status = "INCOMPATIBLE_PYTHON" if _incompatible(result) else "BUILD_FAILED"

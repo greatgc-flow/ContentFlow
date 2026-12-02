@@ -1,0 +1,112 @@
+name: Pack release
+
+on:
+  push:
+    tags: ['contentflow-v*', 'ai-v*']
+  pull_request:
+    paths:
+      - '.github/workflows/pack-release.yml'
+      - 'tools/build_pack_release.py'
+      - 'tools/verify_pack_release.py'
+      - 'tools/probe_portable_install.py'
+      - 'pyproject.toml'
+      - 'packs/ai/pyproject.toml'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Pack to build
+        required: true
+        type: choice
+        options: [contentflow, ai]
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    # Pull requests build and verify both packs; nothing is uploaded or released.
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Build and verify both packs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($package in 'contentflow', 'ai') {
+            $output = Join-Path $env:RUNNER_TEMP "rehearsal-$package"
+            python -B tools/build_pack_release.py --package $package --out $output --publisher-label "greatgc-flow-$package" --bootstrap --source-date-epoch 1795824000
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -B tools/verify_pack_release.py $output
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Get-Content (Join-Path $output 'SHA256SUMS')
+          }
+
+  build:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Build the selected pack
+        shell: pwsh
+        env:
+          DISPATCH_PACKAGE: ${{ inputs.package }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $package = $env:DISPATCH_PACKAGE
+          } elseif ($env:GITHUB_REF_NAME -match '^(contentflow|ai)-v') {
+            $package = $Matches[1]
+          } else {
+            throw "Unexpected tag $env:GITHUB_REF_NAME"
+          }
+          $output = Join-Path $env:RUNNER_TEMP 'pack-assets'
+          python -B tools/build_pack_release.py --package $package --out $output --publisher-label "greatgc-flow-$package" --bootstrap
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the pack offline
+        shell: pwsh
+        run: |
+          python -B tools/verify_pack_release.py (Join-Path $env:RUNNER_TEMP 'pack-assets')
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pack-assets
+          path: ${{ runner.temp }}/pack-assets/
+          if-no-files-found: error
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pack-assets
+          path: ${{ runner.temp }}/pack-assets
+      - name: Create a draft with the verified assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = @(Get-ChildItem -File (Join-Path $env:RUNNER_TEMP 'pack-assets') | ForEach-Object FullName)
+          if ($assets.Count -ne 5) { throw 'Expected the ZIP and four sidecars' }
+          gh release create "$env:GITHUB_REF_NAME" @assets --repo "$env:GITHUB_REPOSITORY" --draft --verify-tag --title "$env:GITHUB_REF_NAME" --notes 'Windows x64 Lite pack for Engram.'
+          exit $LASTEXITCODE

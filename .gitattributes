@@ -4,3 +4,11 @@ design/engram-package-platform-v0.3/fixtures/*.json text eol=lf
 
 # Preserve the byte-exact lock from the Windows Hindsight qualification.
 packs/ai/validation/windows-hindsight-cp314.lock.txt -text
+
+# Packaged sources use LF in every checkout so release wheels are byte-identical.
+contentflow/**/*.py text eol=lf
+packs/ai/engram_ai/**/*.py text eol=lf
+LICENSE text eol=lf
+packs/ai/LICENSE text eol=lf
+pyproject.toml text eol=lf
+packs/ai/pyproject.toml text eol=lf
