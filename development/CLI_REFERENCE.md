@@ -13,6 +13,7 @@ Use `engram help` for the portable environment, runtime and package lifecycle.
 | `brief` | `preview` | Calculate an unreviewed brief from the bundled sample. |
 | `workflow` | `plan FILE` | Validate the workflow and show its ordered steps. |
 | `media` | `ocr-plan`, `ocr-page`, `transcribe`, `synthesize`, `voice-digest` | Select a PDF page, run local OCR or speech operations, or fingerprint voice data. Synthesis writes a new WAV. |
+| `tools` | `list`, `install`, `check`, `path`, `remove` | Manage the optional Windows x64 companion tools and find tool files for media commands. |
 | `assets` | `init`, `add`, `checkpoint`, `verify`, `restore` | Manage an asset-only store and verify or restore its checkpoint. |
 | `sources` | `init`, `record`, `retire`, `checkpoint`, `restore` | Track local source revisions and rights. Apply current ledger policy during restore. |
 | `outbox` | `checkpoint`, `restore-review`, `inspect-review` | Capture or read sealed review JSON for a local outbox. A review carries no authority to send. |
@@ -21,6 +22,27 @@ Use `engram help` for the portable environment, runtime and package lifecycle.
 New media commands accept the source hash as `--sha256 SHA256`.
 The legacy forms `media stt FILE SHA256`, `media tts FILE SHA256`,
 `media tts-data-digest DIR` and `run --workflow FILE --dry-run` remain available.
+
+## Companion tools
+
+| Action | Result |
+| --- | --- |
+| `contentflow tools list [--json]` | Show the catalog and whether each pinned version is present. Manual tools are reported by PATH presence. |
+| `contentflow tools install ID [--from FILE]` | Install a verified ZIP or file into `ID/VERSION`, install a pinned Python package into its own `ID/VERSION/venv`, or display manual instructions. Only ZIP and file entries support `--from`. |
+| `contentflow tools check [ID]` | Run installed canaries or check one named entry. Print the path, version output and result. File canaries verify the digest. A missing named tool or failed canary exits 1. |
+| `contentflow tools path ID [BIN]` | Print an absolute path and lowercase SHA-256 separated by a tab. The first listed bin is the default. Use a catalog-relative path, filename or filename stem to select another. |
+| `contentflow tools remove ID` | Delete all locally managed versions of the named tool under the selected tools directory. |
+
+All actions accept `--tools-dir DIR`. Otherwise ContentFlow uses `CONTENTFLOW_TOOLS_DIR`,
+the ContentFlow pack's tools folder under the Engram shim, or `%LOCALAPPDATA%\ContentFlow\tools`.
+See the PowerShell example in [Get only the tools you need](../docs/INSTALL.md#get-only-the-tools-you-need).
+
+Maintainers can run `python tools/refresh_tool_catalog.py` on a connected machine
+to record the SHA-256 and size of each pinned ZIP or file. Add `--check` to
+verify both fields without editing the catalog. Review vendor versions and
+published checksums before shipping the refreshed catalog.
+
+## Local AI
 
 The AI pack exposes `engram-ai hindsight check-dependencies --base DIR --venv DIR`
 for the pinned Windows environment. `engram-ai hindsight-dependencies` remains

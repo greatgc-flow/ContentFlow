@@ -96,7 +96,32 @@ For later AI examples, use the full path to your venv's `Scripts\engram-ai.exe` 
 
 ## Get only the tools you need
 
-Install tools, language files, voices, fonts and models separately. Keep each executable with its accompanying DLLs. The basic ContentFlow preview and both apps' help commands need only Python.
+Use the Windows x64 catalog to find and install tools for the features you use. The basic ContentFlow preview and both apps' help commands need only Python.
+
+```powershell
+contentflow tools list
+contentflow tools install poppler
+contentflow tools check poppler
+contentflow tools path poppler pdftoppm
+```
+
+The default storage is the ContentFlow pack's tools folder when launched by the Engram shim, or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` on each command to use another folder. Use `contentflow tools remove ID` to remove all locally managed versions of one tool.
+
+For ZIPs and data files, `install --from FILE` uses the same catalog SHA-256 and size limit as a download. Entries with a `TBD` hash require a catalog refresh before installation. The `pip` entries use one dedicated venv per tool version. Pip pins the named package version and resolves dependencies from the index without hash enforcement. The `link` entries print manual install instructions. Add those tools to PATH for `check` and `path`.
+
+After moving the tools directory, use `tools remove ID` and `tools install ID` to recreate each `pip` tool's venv at the new location.
+
+`path` returns two tab-separated fields, which PowerShell can splat into the media flags. For example, after installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
+
+```powershell
+$renderer = (contentflow tools path poppler pdftoppm) -split "\t", 2
+$engine = (contentflow tools path tesseract) -split "\t", 2
+$languageData = (contentflow tools path tessdata-eng) -split "\t", 2
+$pdfHash = (Get-FileHash -Algorithm SHA256 -LiteralPath .\scan.pdf).Hash.ToLowerInvariant()
+contentflow media ocr-page .\scan.pdf --sha256 $pdfHash --inspection .\inspection.json --page 2 --renderer @renderer --engine @engine --language-data @languageData
+```
+
+For transcription, use `contentflow tools path whisper-cpp` for `--engine` and `contentflow tools path whisper-model-base` for `--model`. Use the manual download links below if you already manage tools yourself or a catalog artifact is pending. Keep each executable with its accompanying DLLs.
 
 | To do this | Get these tools | How the app finds them |
 | --- | --- | --- |
@@ -112,13 +137,13 @@ ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR st
 
 | Need | Tool or download | How it fits |
 | --- | --- | --- |
-| Convert documents to Markdown or text | [markitdown-gc](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
-| Check a PDF before OCR | `pdftotext` and `pdfinfo` from the same [third-party Windows Poppler build](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
-| Convert Office or HWP files to PDF before OCR | [LibreOffice](https://www.libreoffice.org/), [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word), or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or Word for Office files. Use Hancom Office for HWP or HWPX. Export from the original app when exact layout matters. |
-| Convert between document formats | [Pandoc](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
-| Inspect image or media metadata | [ExifTool](https://exiftool.org/) | Read embedded metadata before using the file. |
-| Transcribe long recordings or use a GPU | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
-| Draw diagrams or charts for a video | [Graphviz](https://graphviz.org/) or [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli) | Export a diagram or chart as an image for the video. |
+| Convert documents to Markdown or text | `contentflow tools install markitdown-gc` or [manual download](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
+| Check a PDF before OCR | `contentflow tools install poppler` or [manual download](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
+| Convert Office or HWP files to PDF before OCR | `contentflow tools install libreoffice` for [manual setup](https://www.libreoffice.org/), or [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word) or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or Word for Office files. Use Hancom Office for HWP or HWPX. Export from the original app when exact layout matters. |
+| Convert between document formats | `contentflow tools install pandoc` or [manual download](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
+| Inspect image or media metadata | Engram's ExifTool or [manual download](https://exiftool.org/) | Read embedded metadata before using the file. |
+| Transcribe long recordings or use a GPU | `contentflow tools install faster-whisper` or [manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
+| Draw diagrams or charts for a video | `contentflow tools install graphviz` or [manual download](https://graphviz.org/). Use `contentflow tools install mermaid-cli` for [manual setup](https://github.com/mermaid-js/mermaid-cli) with Node from Engram or your own setup. | Export a diagram or chart as an image for the video. |
 
 ## Try a feature
 

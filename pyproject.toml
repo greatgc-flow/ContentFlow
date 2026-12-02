@@ -17,4 +17,4 @@ contentflow = "contentflow.__main__:main"
 packages = ["contentflow"]
 
 [tool.setuptools.package-data]
-contentflow = ["fixtures/*.csv"]
+contentflow = ["fixtures/*.csv", "tools.json"]
