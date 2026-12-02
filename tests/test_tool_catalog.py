@@ -64,7 +64,7 @@ class ToolCatalogTests(unittest.TestCase):
     def assert_clean(self):
         self.assertFalse(self.destination.exists())
         self.assertEqual(list(self.root.rglob("*.partial")), [])
-        self.assertEqual(list(self.root.rglob("*.staging")), [])
+        self.assertEqual(list(self.root.rglob(".staging-*")), [])
 
     def test_link_download_host_matches_homepage_or_is_explained(self):
         for tool in tool_catalog.catalog().values():
@@ -244,6 +244,16 @@ class ToolCatalogTests(unittest.TestCase):
             self.assertEqual(self.cli(tool, "check", "fake"), (0, f"fake OK\t{executable}\tfixture 1.0", ""))
             process.wait.assert_called_once_with(timeout=5)
 
+    def test_canary_reads_at_most_64_kib(self):
+        with patch.object(subprocess, "Popen") as popen:
+            def start(argv, **options):
+                options["stdout"].write(b"x" * (64 * 1024) + b"beyond limit")
+                return popen.return_value
+
+            popen.side_effect = start
+            _, lines, _ = tools_cli.run_canary(Path(sys.executable), [], 5)
+        self.assertEqual(lines, ["x" * (64 * 1024)])
+
     def test_canary_timeout_kills_sleeping_child(self):
         executable = Path(sys.executable).resolve()
         ready, survived = self.scratch / "child-ready", self.scratch / "child-survived"
@@ -295,17 +305,26 @@ class ToolCatalogTests(unittest.TestCase):
 
     def test_busy_tool_rejects_install_and_remove_then_cleans_stale_staging(self):
         source, tool = self.archive()
-        stale = self.root / ".locks/fake.staging"
+        stale = self.root / "fake/.staging-stale"
+        foreign = self.root / "fake/.staging-foreign"
+        previous_layout = self.root / ".locks/fake.staging"
         with tools_cli.tool_lock(self.root, "fake"):
-            (stale / "staged").mkdir(parents=True)
-            (stale / "artifact.partial").touch()
+            (stale / "work").mkdir(parents=True)
+            (stale / tools_cli.STAGING_MARKER).write_text("fake", encoding="ascii")
+            partial = stale / "work/artifact.partial"
+            partial.touch()
+            for path in (foreign, previous_layout):
+                path.mkdir()
+                (path / "keep").touch()
             for args in [("install", "fake", "--from", source), ("remove", "fake")]:
                 code, _, error = self.cli(tool, *args)
                 self.assertEqual(code, 2)
                 self.assertIn("another tools command is using fake", error)
-                self.assertTrue((stale / "artifact.partial").is_file())
+                self.assertTrue(partial.is_file())
         self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
         self.assertFalse(stale.exists())
+        for path in (foreign, previous_layout):
+            self.assertTrue((path / "keep").is_file())
 
     def test_tools_directory_precedence_uses_engram_shim_layout(self):
         pack_sys = self.scratch / "renamed-system"
@@ -323,6 +342,13 @@ class ToolCatalogTests(unittest.TestCase):
         payload = source.read_bytes()
         return patch.object(tool_catalog, "download", side_effect=lambda url, limit, target:
                             tool_catalog.copy_artifact(BytesIO(payload), limit, target))
+
+    def seed_version(self, tool, version):
+        directory = self.destination.with_name(version)
+        binary = directory / tool["bins"][0]
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"synthetic executable")
+        tools_cli.write_marker(directory, tool | {"version": version})
 
     def test_install_all_continues_after_failure_and_prints_manual_tools_last(self):
         source, tool = self.archive()
@@ -361,7 +387,7 @@ class ToolCatalogTests(unittest.TestCase):
     def test_update_checks_new_version_under_lock_then_removes_old_marked_versions(self):
         source, tool = self.archive()
         for version in ("0.9", "1.0"):
-            self.assertEqual(self.cli(tool | {"version": version}, "install", "fake", "--from", source)[0], 0)
+            self.seed_version(tool, version)
         unowned = self.destination.parent / "unowned"
         unowned.mkdir()
         new = tool | {"version": "2.0"}
@@ -407,7 +433,7 @@ class ToolCatalogTests(unittest.TestCase):
     def test_list_status_prefers_catalog_and_falls_back_to_newest_older_version(self):
         source, tool = self.archive()
         for version in ("2.10", "2.9"):
-            self.assertEqual(self.cli(tool | {"version": version}, "install", "fake", "--from", source)[0], 0)
+            self.seed_version(tool, version)
         current = tool | {"id": "current"}
         self.assertEqual(self.cli(current, "install", "current", "--from", source)[0], 0)
         catalog = [tool | {"version": "3.0"}, current, entry(id="missing"), entry("link", id="manual")]
@@ -419,6 +445,60 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertIn(str(self.destination.with_name("2.10")), self.cli(catalog, "path", "fake")[1])
         catalog[0]["version"] = "2.9"
         self.assertIn(str(self.destination.with_name("2.9")), self.cli(catalog, "path", "fake")[1])
+
+    def test_install_catalog_bump_keeps_previous_version_on_canary_failure(self):
+        source, old = self.archive()
+        self.seed_version(old, "1.0")
+        current = old | {"version": "2.0"}
+        candidate = self.destination.with_name("2.0")
+        for selector in (("fake", "--from", source), ("--all",)):
+            with self.subTest(selector=selector), self.stub_download(source), patch.object(
+                tools_cli, "run_canary", return_value=(1, [], "")
+            ) as run:
+                code, _, error = self.cli(current, "install", *selector)
+                run.assert_called_once_with(candidate / "bin/fake.exe", ["--version"], 5)
+                self.assertEqual(code, 2)
+                self.assertIn("canary failed for 2.0, kept 1.0", error)
+                self.assertFalse(candidate.exists())
+                self.assertIn(str(self.destination), self.cli(current, "path", "fake")[1])
+
+    def test_current_update_retries_failed_old_version_removal(self):
+        source, old = self.archive()
+        self.seed_version(old, "1.0")
+        current = old | {"version": "2.0"}
+        rename = Path.rename
+
+        def deny_old_rename(path, dest):
+            if path == self.destination:
+                raise PermissionError("old version is in use")
+            return rename(path, dest)
+
+        with self.stub_download(source), patch.object(tools_cli, "run_canary", return_value=(0, ["fixture 1.0"], "")):
+            with patch.object(Path, "rename", autospec=True, side_effect=deny_old_rename):
+                code, _, error = self.cli(current, "update", "fake")
+        self.assertEqual(code, 0)
+        self.assertIn("warning", error)
+        self.assertIn(str(self.destination), error)
+        self.assertTrue(self.destination.is_dir())
+        with patch.object(tools_cli, "run_canary") as run, self.stub_download(source) as download:
+            code, output, error = self.cli(current, "update", "fake")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("current=1", output)
+        self.assertFalse(self.destination.exists())
+        run.assert_not_called()
+        download.assert_not_called()
+
+    def test_invalid_marker_check_metadata_is_unowned(self):
+        _, tool = self.archive()
+        self.seed_version(tool, "1.0")
+        marker = self.destination / tools_cli.OWNER_MARKER
+        owner = json.loads(marker.read_text(encoding="utf-8"))
+        owner["check"]["bins"] = [1]
+        marker.write_text(json.dumps(owner), encoding="utf-8")
+        code, output, error = self.cli(tool | {"version": "2.0"}, "list")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("not installed", output)
+        self.assertTrue(self.destination.exists())
 
     def test_pip_runs_only_in_a_tool_venv_and_cleans_up_after_failure(self):
         relative = "venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"
