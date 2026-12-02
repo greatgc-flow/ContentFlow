@@ -13,6 +13,8 @@ ContentFlow runs PDF OCR, transcription and speech synthesis locally, and previe
 
 For [Local AI without Engram](#standalone-local-ai), use the AI ZIP and your own Python environment. To run both apps without Engram, follow the two standalone recipes.
 
+After trying a feature, [report what you tried](#report-what-you-tried).
+
 ## Download and verify
 
 For a standalone or offline install, get the Windows x64 Lite assets from ContentFlow Releases. Keep each ZIP with its matching `.manifest.json`, `.sbom.json`, `.licenses.txt` and `SHA256SUMS` in a separate folder. Both releases use the same checksum filename. For an offline Engram install, run `engram pack list` first and download the version it lists for your pack. Engram checks the ZIP against the approved release in its signed catalog. [ContentFlow Releases](https://github.com/greatgc-flow/ContentFlow/releases)
@@ -104,6 +106,20 @@ Install tools, language files, voices, fonts and models separately. Keep each ex
 | Render media | [FFmpeg and FFprobe](https://ffmpeg.org/download.html) and a font for on-screen text, such as [DejaVu Sans](https://dejavu-fonts.github.io/) | The verified demo uses fixed Linux tool and font paths. The Windows Lite CLI offers workflow planning. See `contentflow media --help` for available actions. |
 | Generate local AI text | [Ollama for Windows](https://ollama.com/download/windows) with a local model and [cloud features disabled](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) | The AI pack connects to `127.0.0.1:11434`. If your local server uses a different port, pass `--port` to both Ollama actions. |
 
+### Tools that help before or after ContentFlow
+
+ContentFlow does not run the tools listed below.
+
+| Need | Tool (official link) | How it fits |
+| --- | --- | --- |
+| Convert documents to Markdown or text | [markitdown-gc](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
+| Check a PDF before OCR | [Poppler for Windows](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
+| Convert Office or HWP files to PDF before OCR | [LibreOffice](https://www.libreoffice.org/), [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word), or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or export from Word or Hancom Office when exact layout matters. |
+| Convert between document formats | [Pandoc](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
+| Inspect image or media metadata | [ExifTool](https://exiftool.org/) | Read embedded metadata before using the file. |
+| Transcribe long recordings or use a GPU | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
+| Draw diagrams or charts for a video | [Graphviz](https://graphviz.org/) or [Mermaid CLI](https://github.com/mermaid-js/mermaid-cli) | Export a diagram or chart as an image for the video. |
+
 ## Try a feature
 
 Run each example from the folder containing its input files. Replace example tool paths with yours. For OCR or speech, define this PowerShell helper once to produce the lowercase SHA-256 that the commands expect. Use tools and models from sources you trust and check any publisher-provided checksums before using them.
@@ -183,6 +199,28 @@ The AI pack checks cloud status and the model digest before sending the prompt. 
 | Remove an Engram-managed pack | Close the app. Preview with `engram pack remove contentflow --dry-run`, then run `engram pack remove contentflow`. Use `ai` for Local AI. This keeps pack data for reinstall. Use an Engram version that includes `pack remove`. |
 | Update or remove a standalone app | For an update, repeat the standalone steps with the new wheel and a fresh venv. To remove the app, delete its venv after closing it. Keep your projects, inputs, outputs and models in separate folders. |
 | Install offline | Download and verify the ZIPs, Python if needed, and any feature tools and data on a connected computer. Copy them locally. The standalone pip commands use only the wheel. Engram needs the matching approved pack ZIP and compatible managed Python. If Python is missing, put the exact archive Engram requests in `<Engram root>\_sys\data\setup-files\python-archives`. Stage Ollama and its chosen model before going offline. |
+
+## Report what you tried
+
+Field reports help verify real-scan OCR, Korean speech quality, Windows rendering and Ollama generation on Windows. These remain unverified. [Open a field report](https://github.com/greatgc-flow/ContentFlow/issues/new?template=field-report.yml)
+
+Run this in the PowerShell session you used for the feature. For a standalone CLI outside your PATH, run `--version` using its full path in the venv.
+
+```powershell
+if (Get-Command contentflow -ErrorAction SilentlyContinue) { contentflow --version }
+if (Get-Command engram-ai -ErrorAction SilentlyContinue) { engram-ai --version }
+if (Get-Command engram -ErrorAction SilentlyContinue) {
+    engram --version
+    if ($LASTEXITCODE -ne 0) { engram pack list }
+}
+(Get-CimInstance Win32_OperatingSystem).Version
+```
+
+- Cover one feature per report.
+- Paste the exact command, with private paths and values redacted.
+- Include the tool versions and any model filename.
+- Use synthetic or redacted inputs. Never attach private documents.
+- Share the result or error, how long it took and any quality notes.
 
 ## Troubleshooting
 

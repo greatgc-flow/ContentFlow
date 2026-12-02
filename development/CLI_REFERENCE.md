@@ -3,6 +3,9 @@ For Windows setup and first commands, see [Install and use ContentFlow](../docs/
 
 Run `contentflow --help` for ContentFlow groups or `engram-ai --help` for the
 independent Local AI pack. Each group and action has its own `--help` screen.
+Run `contentflow --version` or `engram-ai --version` to print the command name
+and installed package version. A source checkout without installed package
+metadata reports `unknown` as the version.
 Use `engram help` for the portable environment, runtime and package lifecycle.
 
 | ContentFlow group | Supported actions | Effect |

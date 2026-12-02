@@ -1,6 +1,7 @@
 """Inspect local AI providers and run explicit local generation."""
 import argparse
 import json
+from importlib import metadata
 from pathlib import Path
 
 from .hindsight import check_dependencies
@@ -13,6 +14,11 @@ def _check_hindsight(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="engram-ai", description=__doc__)
+    try:
+        version = metadata.version("engram-ai-pack")
+    except metadata.PackageNotFoundError:
+        version = "unknown"
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version}")
     commands = parser.add_subparsers(required=True, metavar="PROVIDER")
     hindsight = commands.add_parser("hindsight", help="inspect the local Hindsight provider")
     actions = hindsight.add_subparsers(required=True, metavar="ACTION")
