@@ -233,3 +233,15 @@ The Hindsight closure is not shipped. The first AI release is the
 dependency-free `engram-ai-pack` wheel. Tagging and publishing need owner
 approval. The Engram side (`engram pack`, signed catalog) is in Engram
 #187 and #188.
+
+## Agent context (moved from assistant memory, 2026-12-03)
+
+- Current ContentFlow 0.1.0 and AI 0.1.0 archives are published; release verification and reproducible rebuild receipts are recorded above. Engram main carries the signed catalog (sequence 1); the Engram v3.13.0 core release with catalog sequence 2 (ContentFlow 0.2.0 + AI 0.1.0) is pending. Recheck remote state before relying on integration details.
+- Owner-selected production signing custody is encrypted Ed25519 keys outside Git, with DPAPI-protected passphrases; keep backups offline. Never put keys/passphrases in CI or the repository. Engram's `pack_catalog.py sign --passin-env` reads the passphrase from an environment variable (see Engram PACK_SIGNING.md).
+- ContentFlow archives are separate release assets; Engram core catalogs pin their digests. ContentFlow does not own host installation or catalog mutation.
+- A standalone and Engram install guide is an owner-requested deliverable; [docs/INSTALL.md](../docs/INSTALL.md) is the current guide and should be checked against current install behavior.
+- Local audit can fail on CRLF checkouts because `development/audit_design.py` checks LF; use an LF export for that static audit. This is not implementation or release evidence.
+- Windows portable-install probe found console launchers retain the old interpreter path after root relocation; rebuild isolated environments from the same verified wheels after moving.
+- Local Engram test environments have had missing `distlib` in uv venvs and missing `venv` in embedded Python; use a separate scratch development environment when reproducing those host-side tests.
+- Peer review capacity has been intermittent; earlier reviews were completed in-session when peer pools were unavailable. Recheck availability and obtain fresh review for new changes rather than treating old votes as current approval.
+- Historical CI success, merged PRs, closed planning items and superseded key-custody plans were omitted; consult Git/PR receipts for that history. The former owner decision to keep signing keys offline was superseded by the later encrypted external-key arrangement.
