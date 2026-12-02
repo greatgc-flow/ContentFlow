@@ -1,0 +1,193 @@
+# Install and use ContentFlow
+
+ContentFlow runs PDF OCR, transcription and speech synthesis locally, and previews media workflows. The separate Local AI pack checks local providers and generates text through Ollama. Either app works on its own.
+
+## Pick your setup
+
+| If you want | Use | Download |
+| --- | --- | --- |
+| ContentFlow without Engram | [A. Standalone ContentFlow](#a-standalone-contentflow) | `contentflow-X.Y.Z.zip` |
+| ContentFlow managed by Engram | [B. Engram + ContentFlow](#b-engram--contentflow) | `contentflow-X.Y.Z.zip` |
+| Local AI managed by Engram | [C. Engram + Local AI](#c-engram--local-ai) | `ai-X.Y.Z.zip` |
+| Both apps managed by Engram | [D. Both packs](#d-both-packs) | Both ZIPs |
+
+For [Local AI without Engram](#standalone-local-ai), use the AI ZIP and your own Python environment. To run both apps without Engram, follow the two standalone recipes.
+
+## Download and verify
+
+Get the Windows x64 Lite assets from [ContentFlow Releases](https://github.com/greatgc-flow/ContentFlow/releases). Keep each ZIP with its matching `.manifest.json`, `.sbom.json`, `.licenses.txt` and `SHA256SUMS` in a separate folder. Both releases use the same checksum filename. With Engram, run `engram pack list` first and download the version it lists for your pack. Engram checks the ZIP against the approved release shipped with your Engram version.
+
+Open PowerShell in the download folder. Replace `X.Y.Z` with the release version, or use `ai-X.Y.Z.zip` for Local AI. Compare each computed hash with the line for that filename in `SHA256SUMS`. Letter case can differ. If a file is missing or any hash differs, download the release files again before installing.
+
+```powershell
+$zip = '.\contentflow-X.Y.Z.zip'
+$stem = $zip -replace '\.zip$', ''
+Get-Content -LiteralPath .\SHA256SUMS
+Get-FileHash -Algorithm SHA256 -LiteralPath $zip, "$stem.manifest.json", "$stem.sbom.json", "$stem.licenses.txt"
+```
+
+## Install
+
+### A. Standalone ContentFlow
+
+Install [CPython for Windows](https://www.python.org/downloads/windows/) with the `py` launcher. ContentFlow requires **Python 3.12.x**. Run these commands from the download folder in PowerShell. Use the version in your ZIP and wheel filenames.
+
+```powershell
+Expand-Archive -LiteralPath .\contentflow-X.Y.Z.zip -DestinationPath .\contentflow-unpacked
+py -3.12 -m venv .\contentflow-venv
+.\contentflow-venv\Scripts\python.exe -m pip install --no-index --no-deps .\contentflow-unpacked\contentflow-X.Y.Z-py3-none-any.whl
+.\contentflow-venv\Scripts\contentflow.exe brief preview
+```
+
+The bundled example reports a **25% relative decrease**. For later examples, use the full path to `contentflow.exe` in your venv's `Scripts` folder wherever you see `contentflow`. If the path contains spaces, run it in PowerShell as `& 'C:\My Apps\contentflow-venv\Scripts\contentflow.exe'` followed by the arguments.
+
+### B. Engram + ContentFlow
+
+For setups B–D, open an Engram terminal in the folder with your verified ZIPs or replace the relative example paths with full ones. Engram uses its own managed Python. If ContentFlow needs it, run `engram python install 3.12` while online. `--dry-run` checks the ZIP before installing. Approve the install when prompted or add `--yes` for a noninteractive install.
+
+```powershell
+engram pack list
+engram pack install contentflow --from .\contentflow-X.Y.Z.zip --dry-run
+engram pack install contentflow --from .\contentflow-X.Y.Z.zip
+contentflow brief preview
+```
+
+### C. Engram + Local AI
+
+Engram uses an available managed Python 3.12, 3.13 or 3.14 for this pack. If none is available, use `engram python install 3.12` while online.
+
+```powershell
+engram pack list
+engram pack install ai --from .\ai-X.Y.Z.zip --dry-run
+engram pack install ai --from .\ai-X.Y.Z.zip
+engram-ai --help
+```
+
+### D. Both packs
+
+Replace the two example paths with the verified ZIP paths. The versions can differ. Both packs can use managed Python 3.12.
+
+```powershell
+engram pack list
+engram pack install contentflow --from .\contentflow\contentflow-X.Y.Z.zip
+engram pack install ai --from .\ai\ai-X.Y.Z.zip
+contentflow brief preview
+engram-ai --help
+```
+
+Outside an Engram terminal, use `<Engram root>\bin\contentflow.cmd` or `<Engram root>\bin\engram-ai.cmd`. For example, run `& 'C:\Engram\bin\contentflow.cmd' brief preview` in PowerShell. Automatic downloads with `engram pack install contentflow` are **planned**. Use `--from` with a local ZIP today.
+
+### Standalone Local AI
+
+Use the AI pack's wheel in its own venv. It supports CPython 3.12–3.14. The example uses 3.12. Replace `X.Y.Z` with the version in your ZIP and wheel filenames.
+
+```powershell
+Expand-Archive -LiteralPath .\ai-X.Y.Z.zip -DestinationPath .\ai-unpacked
+py -3.12 -m venv .\ai-venv
+.\ai-venv\Scripts\python.exe -m pip install --no-index --no-deps .\ai-unpacked\engram_ai_pack-X.Y.Z-py3-none-any.whl
+.\ai-venv\Scripts\engram-ai.exe --help
+```
+
+For later AI examples, use the full path to your venv's `Scripts\engram-ai.exe` in place of `engram-ai`.
+
+## Get only the tools you need
+
+Install tools, language files, voices, fonts and models separately. Keep each executable with its accompanying DLLs. The basic ContentFlow preview and both apps' help commands need only Python.
+
+| To do this | Get these tools | How the app finds them |
+| --- | --- | --- |
+| Read a scanned PDF page | [Poppler for Windows](https://github.com/oschwartz10612/poppler-windows/releases), [Tesseract](https://github.com/tesseract-ocr/tesseract/releases), [English or Korean data](https://github.com/tesseract-ocr/tessdata_fast) (`eng.traineddata` or `kor.traineddata`), and a compatible [markitdown-gc](https://github.com/greatgc-flow/markitdown-gc) build for the PDF inspection | Provide the inspection JSON with `--inspection`. Pass each file path and SHA-256 with `--renderer`, `--engine` and `--language-data`. |
+| Transcribe audio | [whisper.cpp Windows CPU bundle](https://github.com/ggml-org/whisper.cpp/releases) and a [local Whisper model](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Use an English model for `en` or a multilingual model for `ko`. | Pass `whisper-cli.exe` and the model with `--engine` and `--model`, each followed by its SHA-256. |
+| Turn text into speech | [eSpeak NG for Windows](https://github.com/espeak-ng/espeak-ng/releases) and its `espeak-ng-data` folder | Pass `espeak-ng.exe` and its SHA-256 with `--engine`. Pass the data folder and its `voice-digest` result with `--voice-data`. |
+| Render media | [FFmpeg and FFprobe](https://ffmpeg.org/download.html) and a font for on-screen text, such as [DejaVu Sans](https://dejavu-fonts.github.io/) | The verified demo uses fixed Linux tool and font paths. The Windows Lite CLI offers workflow planning. See `contentflow media --help` for available actions. |
+| Generate local AI text | [Ollama for Windows](https://ollama.com/download/windows) with a local model and [cloud features disabled](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) | The AI pack connects to `127.0.0.1:11434`. If your local server uses a different port, pass `--port` to both Ollama actions. |
+
+## Try a feature
+
+Run each example from the folder containing its input files. Replace example tool paths with yours. For OCR or speech, define this PowerShell helper once to produce the lowercase SHA-256 that the commands expect. Use tools and models from sources you trust and check any publisher-provided checksums before using them.
+
+```powershell
+function Get-LocalSha256($Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+```
+
+### OCR a PDF page
+
+OCR needs a complete inspection JSON for the same PDF. Check that `markitdown-gc --help` lists `--inspect-pdf` before using the example. Some builds lack that option. If yours does, use a compatible build or an existing complete inspection for the unchanged PDF. Windows CPU tests recognized synthetic English and Korean scans using test inspection files. Real-scan accuracy and end-to-end inspection remain unverified. [OCR details](../planning/MEDIA_PAGE_OCR.md)
+
+Set the paths to your tools and the language file you want to use.
+
+```powershell
+$renderer = 'C:\Tools\Poppler\bin\pdftoppm.exe'
+$engine = 'C:\Tools\Tesseract\tesseract.exe'
+$languageData = 'C:\Tools\Tesseract\tessdata\eng.traineddata'
+```
+
+Keep `scan.pdf` unchanged while you run the inspection and OCR. Replace `2` with a page listed by `ocr-plan`. Review the text in the JSON result.
+
+```powershell
+$pdfHash = Get-LocalSha256 .\scan.pdf
+cmd /d /c 'markitdown-gc scan.pdf --inspect-pdf > inspection.json'
+contentflow media ocr-plan .\scan.pdf --inspection .\inspection.json --sha256 $pdfHash
+contentflow media ocr-page .\scan.pdf --inspection .\inspection.json --sha256 $pdfHash --page 2 --renderer $renderer (Get-LocalSha256 $renderer) --engine $engine (Get-LocalSha256 $engine) --language-data $languageData (Get-LocalSha256 $languageData)
+```
+
+### Transcribe a WAV
+
+Use a mono, 16 kHz, 16-bit PCM WAV of up to 60 seconds and a model of up to 256 MiB. Choose `en` or `ko`. Review the returned text and timestamps. Windows CPU tests exercised both languages on short synthetic clips. Korean transcription quality is limited and unqualified for real speech. [Speech details](../planning/MEDIA_SPEECH.md)
+
+```powershell
+$engine = 'C:\Tools\Whisper\whisper-cli.exe'
+$model = 'C:\Tools\Whisper\ggml-tiny.en.bin'
+contentflow media transcribe .\input.wav --sha256 (Get-LocalSha256 .\input.wav) --language en --engine $engine (Get-LocalSha256 $engine) --model $model (Get-LocalSha256 $model)
+```
+
+### Make a narration WAV
+
+Save narration as UTF-8 text in `narration.txt`. Choose `en` or `ko`. Both ran on synthetic text in Windows CPU tests. Listen to the preview before using it. Choose a fresh output filename each time.
+
+```powershell
+$engine = 'C:\Tools\eSpeak NG\espeak-ng.exe'
+$voice = 'C:\Tools\eSpeak NG\espeak-ng-data'
+$voiceHash = (contentflow media voice-digest $voice | ConvertFrom-Json).voice_data_sha256
+contentflow media synthesize .\narration.txt --sha256 (Get-LocalSha256 .\narration.txt) --language en --engine $engine (Get-LocalSha256 $engine) --voice-data $voice $voiceHash --output .\narration.wav
+```
+
+### Preview a media workflow
+
+Save the linked [sample workflow](../design/contentflow-v0.1/examples/workflow.example.json) as `workflow.json`. Run these commands to see the step order and available media actions. The plan is a preview. Rendering has been verified for one synthetic CPU demo on Linux. A general Windows renderer is pending. [Render evidence](../development/WORK_HANDOFF.md)
+
+```powershell
+contentflow workflow plan .\workflow.json --json
+contentflow media --help
+```
+
+### Generate text with Ollama
+
+Start Ollama locally with cloud features disabled and a model already downloaded. Save your prompt as UTF-8 in `prompt.txt`. Copy the exact model name (including its tag) and digest from the first command into the second.
+
+```powershell
+engram-ai ollama list-models
+engram-ai ollama generate --model 'NAME:TAG' --model-digest 'SHA256' --prompt-file .\prompt.txt
+engram-ai hindsight check-dependencies --help
+```
+
+The AI pack checks cloud status and the model digest before sending the prompt. Actual generation was verified on Linux with one CPU model. Windows inference and GPU use are unqualified. Hindsight memory is not shipped yet. The dependency check requires a separately prepared environment. [Local AI and provider check details](../packs/ai/README.md)
+
+## Update, remove or install offline
+
+| Task | What to do |
+| --- | --- |
+| Update an Engram-managed pack | Update Engram first with `engram update --without-pack`. Reopen its terminal, run `engram pack list` and verify the matching ZIP. Copy it into `<Engram root>\_sys\data\packages\artifacts` as `<ZIP SHA-256>.zip` using lowercase hex. Run `engram update`. [PowerShell copy commands](https://github.com/greatgc-flow/Engram/blob/main/docs/packs_guide.md#update-a-pack) |
+| Remove an Engram-managed pack | Close the app. Preview with `engram pack remove contentflow --dry-run`, then run `engram pack remove contentflow`. Use `ai` for Local AI. This keeps pack data for reinstall. Use an Engram version that includes `pack remove`. |
+| Update or remove a standalone app | For an update, repeat the standalone steps with the new wheel and a fresh venv. To remove the app, delete its venv after closing it. Keep your projects, inputs, outputs and models in separate folders. |
+| Install offline | Download and verify the ZIPs, Python if needed, and any feature tools and data on a connected computer. Copy them locally. The standalone pip commands use only the wheel. Engram needs the matching approved pack ZIP and compatible managed Python. If Python is missing, put the exact archive Engram requests in `<Engram root>\_sys\data\setup-files\python-archives`. Stage Ollama and its chosen model before going offline. |
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| Python version error | Run `py -0p` to see standalone versions. Recreate the ContentFlow venv with Python 3.12.x, or the AI venv with 3.12–3.14. If the launcher cannot select your Python, replace `py -3.12` with its full path, for example `& 'C:\Python312\python.exe'`. For Engram use `engram python list` and, if needed, `engram python install 3.12`. |
+| A folder was moved or renamed | Recreate standalone venvs from their wheels at the new location. For Engram, run `engram relocate --offline` to preview the repair. Follow the preview with `engram relocate --offline --apply`. |
+| A media tool is missing or fails to start | Check the explicit `.exe` paths and accompanying DLLs. Check that the language, model or voice data exists and that its hash matches. Run `contentflow media --help` for the actions supported by your version. |
+| Ollama refuses to generate | Check that Ollama is running locally, reports cloud features disabled and lists your model. Use the current digest from `engram-ai ollama list-models`. |
+| Engram install was interrupted | Run `engram repair --resume` to clear the interruption, then retry the install with the same verified ZIP if the pack is absent. |
