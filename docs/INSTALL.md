@@ -145,6 +145,17 @@ ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR st
 | Transcribe long recordings or use a GPU | `contentflow tools install faster-whisper` or [manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
 | Draw diagrams or charts for a video | `contentflow tools install graphviz` or [manual download](https://graphviz.org/). Use `contentflow tools install mermaid-cli` for [manual setup](https://github.com/mermaid-js/mermaid-cli) with Node from Engram or your own setup. | Export a diagram or chart as an image for the video. |
 
+### Install or update everything
+
+```powershell
+contentflow tools install --all
+contentflow tools install --group ocr --group speech
+contentflow tools update --all
+```
+
+Install all companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips current versions and prints manual setup instructions for link entries at the end.
+Updating ContentFlow brings a new catalog. Then `tools update --all` applies it to already installed tools. An update keeps the previous version if the new version fails its canary.
+
 ## Try a feature
 
 Run each example from the folder containing its input files. Replace example tool paths with yours. For OCR or speech, define this PowerShell helper once to produce the lowercase SHA-256 that the commands expect. Use tools and models from sources you trust and check any publisher-provided checksums before using them.

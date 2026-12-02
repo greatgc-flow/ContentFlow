@@ -27,6 +27,7 @@ def entry(kind="zip", name="bin/fake.exe", **fields):
         "id": "fake",
         "title": "Fixture tool",
         "kind": kind,
+        "group": "ocr",
         "version": "1.0",
         "homepage": "https://example.invalid/",
         "url": "https://example.invalid/tool/1.0",
@@ -46,7 +47,8 @@ class ToolCatalogTests(unittest.TestCase):
 
     def cli(self, tool, *argv):
         stdout, stderr = StringIO(), StringIO()
-        with (patch.object(tool_catalog, "catalog", return_value={tool["id"]: tool}),
+        entries = [tool] if isinstance(tool, dict) else tool
+        with (patch.object(tool_catalog, "catalog", return_value={row["id"]: row for row in entries}),
               redirect_stdout(stdout), redirect_stderr(stderr)):
             code = main(["tools", *map(str, argv), "--tools-dir", str(self.root)])
         return code, stdout.getvalue().strip(), stderr.getvalue().strip()
@@ -84,11 +86,18 @@ class ToolCatalogTests(unittest.TestCase):
             "ripgrep rg bat fd delta fzf jq gh sqlite sqlite3 oh-my-posh exiftool yq sd hyperfine "
             "dust ouch python node nodejs git vscode vs-code pwsh powershell".split()
         ))
-        required = {"id", "title", "version", "homepage", "license", "kind", "url", "sha256",
+        groups = {
+            "ocr": {"poppler", "tesseract", "tessdata-eng", "tessdata-kor"},
+            "speech": {"whisper-cpp", "whisper-model-base", "espeak-ng", "faster-whisper"},
+            "media": {"ffmpeg", "graphviz", "mermaid-cli"},
+            "docs": {"markitdown-gc", "pandoc", "libreoffice"},
+        }
+        required = {"id", "title", "version", "homepage", "license", "kind", "group", "url", "sha256",
                     "max_bytes", "bins", "canary", "used_by", "notes"}
         for tool in entries.values():
             with self.subTest(tool=tool["id"]):
                 self.assertEqual(set(tool) - {"size"}, required)
+                self.assertIn(tool["id"], groups[tool["group"]])
                 for key in ("title", "version", "license", "notes"):
                     self.assertTrue(isinstance(tool[key], str) and tool[key])
                 for key in ("url", "homepage"):
@@ -133,7 +142,9 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertEqual(self.cli(tool, "path", "fake", "fake")[1],
                          f"{executable}\t{sha256(executable.read_bytes()).hexdigest()}")
         report = self.cli(tool, "list", "--json")
-        self.assertEqual(json.loads(report[1]), [tool | {"installed": True}])
+        self.assertEqual(json.loads(report[1]), [tool | {
+            "installed": True, "installed_version": "1.0", "status": "current",
+        }])
         source.write_bytes(b"bad ZIP")
         self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 2)
         self.assertTrue(executable.is_file())
@@ -144,6 +155,8 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertTrue((staged / "bin/fake.exe").is_file())
         self.assertEqual(json.loads((staged / tools_cli.OWNER_MARKER).read_text(encoding="utf-8")), {
             "id": "fake", "version": "1.0", "sha256": sha256((self.scratch / "fixture.zip").read_bytes()).hexdigest(),
+            "check": {key: value for key, value in entry().items() if key in {"kind", "bins", "canary", "max_bytes"}}
+            | {"size": (self.scratch / "fixture.zip").stat().st_size},
         })
         os.rename(staged, destination)
 
@@ -305,6 +318,107 @@ class ToolCatalogTests(unittest.TestCase):
                 with patch.dict(os.environ, {"CONTENTFLOW_TOOLS_DIR": str(self.root)}):
                     self.assertEqual(tools_cli.tools_directory(None), self.root)
                     self.assertEqual(tools_cli.tools_directory(self.scratch), self.scratch)
+
+    def stub_download(self, source):
+        payload = source.read_bytes()
+        return patch.object(tool_catalog, "download", side_effect=lambda url, limit, target:
+                            tool_catalog.copy_artifact(BytesIO(payload), limit, target))
+
+    def test_install_all_continues_after_failure_and_prints_manual_tools_last(self):
+        source, tool = self.archive()
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        failing = tool | {"id": "broken", "sha256": "0" * 64}
+        manual = entry("link", id="manual", title="Manual tool")
+        another = tool | {"id": "another"}
+        with self.stub_download(source) as download:
+            code, output, error = self.cli([manual, failing, tool, another], "install", "--all")
+        self.assertEqual(code, 2)
+        self.assertEqual(download.call_count, 2)
+        self.assertIn("broken", error)
+        self.assertFalse((self.root / "broken/1.0").exists())
+        self.assertTrue((self.root / "another/1.0").is_dir())
+        self.assertIn(f"another 1.0: {self.root / 'another/1.0'}\nManual tool: {manual['homepage']}", output)
+        self.assertIn(manual["notes"], output)
+        self.assertTrue(output.endswith("installed=1, current=1, skipped-link=1, failed=1"))
+
+    def test_install_groups_run_once_in_catalog_order_and_exclude_other_groups(self):
+        source, tool = self.archive()
+        speech = tool | {"id": "speaker", "group": "speech"}
+        docs = tool | {"id": "writer", "group": "docs"}
+        catalog = [speech, tool, docs]
+        with self.stub_download(source) as download:
+            code, output, _ = self.cli(catalog, "install", "--group", "ocr", "--group", "speech", "--group", "ocr")
+            invalid = self.cli(catalog, "install", "--group", "ocr", "--from", source)
+        self.assertEqual(code, 0)
+        self.assertEqual(download.call_count, 2)
+        self.assertLess(output.index("speaker 1.0"), output.index("fake 1.0"))
+        self.assertIn("--from requires a tool ID", invalid[2])
+        self.assertFalse((self.root / "writer").exists())
+        with self.assertRaises(SystemExit) as conflict:
+            self.cli(catalog, "install", "fake", "--all")
+        self.assertEqual(conflict.exception.code, 2)
+
+    def test_update_checks_new_version_under_lock_then_removes_old_marked_versions(self):
+        source, tool = self.archive()
+        for version in ("0.9", "1.0"):
+            self.assertEqual(self.cli(tool | {"version": version}, "install", "fake", "--from", source)[0], 0)
+        unowned = self.destination.parent / "unowned"
+        unowned.mkdir()
+        new = tool | {"version": "2.0"}
+        candidate = self.destination.with_name("2.0")
+        manual = entry("link", id="manual", title="Manual tool", version="5.0")
+        missing = tool | {"id": "missing", "group": "docs"}
+
+        def canary(path, arguments, timeout):
+            self.assertEqual(path, candidate / "bin/fake.exe")
+            self.assertTrue(self.destination.is_dir())
+            self.assertIn(str(self.destination), self.cli(new, "path", "fake")[1])
+            self.assertIn("another tools command", self.cli(new, "remove", "fake")[2])
+            return 0, ["fixture 1.0"], ""
+
+        with self.stub_download(source) as download, patch.object(tools_cli, "run_canary", side_effect=canary):
+            code, output, error = self.cli([new, manual, missing], "update", "--all")
+        self.assertEqual((code, error), (0, ""))
+        download.assert_called_once()
+        self.assertIn("Manual tool 5.0", output)
+        self.assertTrue(output.endswith("updated=1, current=0, not installed=1, skipped-link=1, failed=0"))
+        self.assertEqual(set(candidate.parent.iterdir()), {candidate, unowned})
+        self.assertIn(str(candidate), self.cli(new, "path", "fake")[1])
+
+    def test_failed_update_keeps_previous_version_and_uses_its_own_layout_and_canary(self):
+        source, old = self.archive()
+        self.assertEqual(self.cli(old, "install", "fake", "--from", source)[0], 0)
+        old_binary = self.destination / "bin/fake.exe"
+        current = old | {"version": "2.0", "bins": ["changed/fake.exe"], "canary": {
+            "argv": ["fake.exe", "--version"], "expect_regex": r"^fixture 2\.0$", "timeout_sec": 5,
+        }}
+        with ZipFile(source, "w") as archive:
+            archive.writestr("changed/fake.exe", b"new synthetic executable")
+        current.update(sha256=sha256(source.read_bytes()).hexdigest(), size=source.stat().st_size)
+        with self.stub_download(source), patch.object(tools_cli, "run_canary", return_value=(0, ["fixture 1.0"], "")):
+            code, output, error = self.cli(current, "update", "--group", "ocr")
+            self.assertEqual(code, 2)
+            self.assertIn("failed=1", output)
+            self.assertIn("canary failed for 2.0, kept 1.0", error)
+            self.assertFalse(self.destination.with_name("2.0").exists())
+            self.assertIn(str(old_binary), self.cli(current, "path", "fake")[1])
+            self.assertEqual(self.cli(current, "check", "fake"), (0, f"fake OK\t{old_binary}\tfixture 1.0", ""))
+
+    def test_list_status_prefers_catalog_and_falls_back_to_newest_older_version(self):
+        source, tool = self.archive()
+        for version in ("2.10", "2.9"):
+            self.assertEqual(self.cli(tool | {"version": version}, "install", "fake", "--from", source)[0], 0)
+        current = tool | {"id": "current"}
+        self.assertEqual(self.cli(current, "install", "current", "--from", source)[0], 0)
+        catalog = [tool | {"version": "3.0"}, current, entry(id="missing"), entry("link", id="manual")]
+        expected = ["update available (installed 2.10 → catalog 3.0)", "current", "not installed", "link"]
+        self.assertEqual([line.split("\t")[3] for line in self.cli(catalog, "list")[1].splitlines()], expected)
+        state = json.loads(self.cli(catalog, "list", "--json")[1])
+        self.assertEqual([row["status"] for row in state], expected)
+        self.assertEqual([row["installed_version"] for row in state], ["2.10", "1.0", None, None])
+        self.assertIn(str(self.destination.with_name("2.10")), self.cli(catalog, "path", "fake")[1])
+        catalog[0]["version"] = "2.9"
+        self.assertIn(str(self.destination.with_name("2.9")), self.cli(catalog, "path", "fake")[1])
 
     def test_pip_runs_only_in_a_tool_venv_and_cleans_up_after_failure(self):
         relative = "venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"

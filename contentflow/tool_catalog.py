@@ -6,6 +6,8 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, build_opener
 
+GROUPS = ("ocr", "speech", "media", "docs")
+
 
 def catalog():
     entries = json.loads(files("contentflow").joinpath("tools.json").read_text(encoding="utf-8"))
@@ -15,6 +17,8 @@ def catalog():
         if (not re.fullmatch(r"[a-z][a-z0-9-]*", tool_id) or tool_id in by_id
                 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", version) or version.endswith(".")):
             raise ValueError("invalid tool ID or version in catalog")
+        if entry.get("group") not in GROUPS:
+            raise ValueError(f"invalid group in catalog for {tool_id}")
         by_id[tool_id] = entry
     return by_id
 
