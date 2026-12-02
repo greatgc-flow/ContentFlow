@@ -6,29 +6,26 @@
     "version": "0.3.12",
     "homepage": "https://github.com/greatgc-flow/markitdown-gc",
     "license": "MIT",
-    "kind": "pip",
+    "kind": "link",
     "url": "https://pypi.org/project/markitdown-gc/0.3.12/",
     "sha256": "TBD",
     "max_bytes": 0,
     "bins": [
-      "venv/Scripts/markitdown-gc.exe",
-      "venv/Scripts/python.exe"
+      "markitdown-gc.exe"
     ],
     "canary": {
       "argv": [
-        "venv/Scripts/python.exe",
-        "-I",
-        "-c",
-        "from importlib.metadata import version; print(version('markitdown-gc'))"
+        "markitdown-gc",
+        "--version"
       ],
-      "expect_regex": "^0\\.3\\.12$",
+      "expect_regex": "(?i)^markitdown(?:-gc)?(?:\\.exe)?\\s+v?\\d",
       "timeout_sec": 10
     },
     "used_by": [
       "media ocr-plan --inspection",
       "media ocr-page --inspection"
     ],
-    "notes": "Run the standalone conversion command to prepare PDF inspection. Installed as markitdown-gc==0.3.12 in a dedicated venv."
+    "notes": "Run python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12 in its own venv. Dependencies resolve from PyPI without pins. Activate the venv for tools check and path. Use the standalone conversion command to prepare PDF inspection."
   },
   {
     "id": "poppler",
@@ -330,25 +327,14 @@
     "version": "1.2.1",
     "homepage": "https://github.com/SYSTRAN/faster-whisper",
     "license": "MIT",
-    "kind": "pip",
+    "kind": "link",
     "url": "https://pypi.org/project/faster-whisper/1.2.1/",
     "sha256": "TBD",
     "max_bytes": 0,
-    "bins": [
-      "venv/Scripts/python.exe"
-    ],
-    "canary": {
-      "argv": [
-        "venv/Scripts/python.exe",
-        "-I",
-        "-c",
-        "import faster_whisper; print(faster_whisper.__version__)"
-      ],
-      "expect_regex": "^1\\.2\\.1$",
-      "timeout_sec": 30
-    },
+    "bins": [],
+    "canary": null,
     "used_by": [],
-    "notes": "Optional Python library installed as faster-whisper==1.2.1 in a dedicated venv. Dependencies and separate speech models can be large."
+    "notes": "Run python -m pip install --index-url https://pypi.org/simple faster-whisper==1.2.1 in its own venv. Dependencies resolve from PyPI without pins. Use it as a Python library inside that venv. Dependencies and separate speech models can be large."
   },
   {
     "id": "mermaid-cli",

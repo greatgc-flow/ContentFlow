@@ -28,14 +28,16 @@ The legacy forms `media stt FILE SHA256`, `media tts FILE SHA256`,
 | Action | Result |
 | --- | --- |
 | `contentflow tools list [--json]` | Report `not installed`, `current`, `update available` with both versions, or `link`. JSON also reports PATH presence for link entries. |
-| `contentflow tools install ID [--from FILE]` | Install a verified ZIP or file into `ID/VERSION`, install a pinned Python package into its own `ID/VERSION/venv`, or display manual instructions. Only ZIP and file entries support `--from`. |
+| `contentflow tools install ID [--from FILE]` | Verify and run the staging canary for a ZIP or file, then publish `ID/VERSION` with its `.contentflow-tool.json` receipt. Link entries display manual instructions. |
 | `contentflow tools install --all` or `contentflow tools install --group G [--group G2]` | Install in catalog order and skip current versions. Print manual links at the end and summarize installed, current, skipped links, and failures. |
-| `contentflow tools update [ID]` or `contentflow tools update --all` or `contentflow tools update --group G` | With no selector or `--all`, update all installed tools. An update verifies the catalog version and runs its canary before deleting older marked versions. Keep the previous version if the canary fails. |
-| `contentflow tools check [ID]` | Run installed canaries or check one named entry. Print the path, version output and result. File canaries verify the digest. A missing named tool or failed canary exits 1. |
-| `contentflow tools path ID [BIN]` | Print an absolute path and lowercase SHA-256 separated by a tab. The first listed bin is the default. Use a catalog-relative path, filename or filename stem to select another. |
-| `contentflow tools remove ID` | Delete all locally managed versions of the named tool under the selected tools directory. |
+| `contentflow tools update [ID]` or `contentflow tools update --all` or `contentflow tools update --group G` | Apply the catalog to already receipted tools using the install checks. Keep older versions in place and print the command to retire the previous version. |
+| `contentflow tools check [ID]` | Check managed bin hashes against the receipt and run the catalog canary for its matching binary version. A missing or failed managed check exits 1. Link checks are informational and report `found` with the version line when available, `found (catalog X)` for version differences, `not found` on PATH, or `manual; not checked` for libraries. |
+| `contentflow tools path ID [BIN]` | Verify a managed bin against its receipt, then print its absolute path and SHA-256 separated by a tab. Select by relative path, filename or stem. Link paths use PATH and label `not managed` on stderr. |
+| `contentflow tools remove ID [--version V]` | Move one or all receipted versions intact to `.retired` inside the tools directory and print where they went. The user can delete the retired folders. |
 
-The groups are `ocr`, `speech`, `media`, and `docs`. Repeat `--group` to select more than one. Batch commands continue after a failure and exit nonzero if any entry fails. `check` and `path` prefer the installed catalog version and fall back to the newest marked version. Updating ContentFlow brings a new catalog. Run `contentflow tools update --all` to apply it to installed tools.
+The groups are `ocr`, `speech`, `media`, and `docs`. Repeat `--group` to select more than one. Batch commands continue after a failure and exit nonzero if any entry fails. `check` and `path` prefer the receipted catalog version and fall back to the newest receipted version. Updating ContentFlow brings a new catalog. Run `contentflow tools update --all` to apply it to installed tools.
+
+Create and activate a separate venv for each manual Python tool. Run `python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12` or `python -m pip install --index-url https://pypi.org/simple faster-whisper==1.2.1` in its venv. Dependencies resolve from PyPI without pins.
 
 All actions accept `--tools-dir DIR`. Otherwise ContentFlow uses `CONTENTFLOW_TOOLS_DIR`,
 the ContentFlow pack's tools folder under the Engram shim, or `%LOCALAPPDATA%\ContentFlow\tools`.

@@ -105,13 +105,13 @@ contentflow tools check poppler
 contentflow tools path poppler pdftoppm
 ```
 
-The default storage is the ContentFlow pack's tools folder when launched by the Engram shim, or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` on each command to use another folder. `contentflow tools remove ID` deletes versions with a ContentFlow ownership marker. Remove manually installed tools and older unmarked versions by hand.
+The default storage is the ContentFlow pack's tools folder under the Engram shim or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` to use another folder. A managed version becomes visible after hash verification and a staging canary. Its `.contentflow-tool.json` receipt records the artifact and bin SHA-256 hashes. Folders without a valid receipt stay untouched and outside CLI inventory.
 
-For ZIPs and data files, `install --from FILE` uses the same catalog SHA-256 and size limit as a download. Entries with a `TBD` hash require a catalog refresh before installation. The `pip` entries use one dedicated venv per tool version. Pip pins the named package version and resolves dependencies as wheels from PyPI without hash pinning. The `link` entries print manual install instructions. Add those tools to PATH for `check` and `path`.
+For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. Link entries print manual instructions. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `check` and `path` label these tools `not managed`.
 
-After moving the tools directory, use `tools remove ID` and `tools install ID` to recreate each `pip` tool's venv at the new location.
+`contentflow tools remove ID --version V` moves that receipted version intact to `.retired` inside the tools directory. Omit `--version` to retire all receipted versions of that tool. ContentFlow prints the destination, which you can delete yourself.
 
-`path` returns two tab-separated fields, which PowerShell can splat into the media flags. For example, after installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
+`path` checks the selected managed bin against its receipt and returns its path and hash as two tab-separated fields. The `not managed` notice for a PATH tool goes to stderr. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
 
 ```powershell
 $renderer = (contentflow tools path poppler pdftoppm) -split "\t", 2
@@ -145,6 +145,15 @@ ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR st
 | Transcribe long recordings or use a GPU | `contentflow tools install faster-whisper` or [manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
 | Draw diagrams or charts for a video | `contentflow tools install graphviz` or [manual download](https://graphviz.org/). Use `contentflow tools install mermaid-cli` for [manual setup](https://github.com/mermaid-js/mermaid-cli) with Node from Engram or your own setup. | Export a diagram or chart as an image for the video. |
 
+For markitdown-gc and faster-whisper, create and activate a separate venv for each tool, then run the matching command. Dependencies resolve from PyPI without pins.
+
+```powershell
+python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12
+python -m pip install --index-url https://pypi.org/simple faster-whisper==1.2.1
+```
+
+With the markitdown-gc venv active, `contentflow tools check markitdown-gc` calls `markitdown-gc --version`. Faster-whisper is a Python library, so its check reports `manual; not checked`.
+
 ### Install or update everything
 
 ```powershell
@@ -154,7 +163,7 @@ contentflow tools update --all
 ```
 
 Install all companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips current versions and prints manual setup instructions for link entries at the end.
-Updating ContentFlow brings a new catalog. Then `tools update --all` applies it to already installed tools. An update keeps the previous version if the new version fails its canary.
+Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to tools with valid receipts. An update publishes the new version only after its staging canary passes and keeps all previous versions in place. Retire a previous version with the command printed by the update.
 
 ## Try a feature
 

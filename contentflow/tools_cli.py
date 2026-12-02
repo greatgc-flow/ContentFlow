@@ -11,22 +11,16 @@ import signal
 import stat
 import subprocess
 import sys
-from tempfile import TemporaryFile, mkdtemp, mkstemp
+from tempfile import TemporaryDirectory, TemporaryFile
+from time import time_ns
 from zipfile import BadZipFile, ZipFile
 
 from . import media_io, tool_catalog
 
-PIP_READY = ".installed"
-OWNER_MARKER = ".contentflow-tool.json"
-PIP_PENDING = ".contentflow-installing"
-UPDATE_PENDING = ".contentflow-update-pending"
-CANARY_PASSED = ".contentflow-canary-passed"
-STAGING_PREFIX = ".staging-"
-STAGING_MARKER = ".contentflow-staging"
+RECEIPT = ".contentflow-tool.json"
 MAX_ZIP_MEMBERS = 100_000
 WINDOWS_RESERVED = getattr(ntpath, "isreserved", lambda name: PureWindowsPath(name).is_reserved())
 TOOL_ERRORS = (OSError, ValueError, BadZipFile, RuntimeError, subprocess.CalledProcessError)
-CHECK_FIELDS = ("kind", "bins", "canary", "max_bytes", "size")
 
 
 def register(parser):
@@ -46,7 +40,8 @@ def register(parser):
     check.add_argument("id", nargs="?", metavar="ID")
     path = actions.add_parser("path", help="print the absolute path and SHA-256 of a tool file")
     path.add_argument("bin", nargs="?", metavar="BIN")
-    remove = actions.add_parser("remove", help="remove locally managed versions of a tool")
+    remove = actions.add_parser("remove", help="retire locally managed versions of a tool")
+    remove.add_argument("--version", metavar="V", help="retire only this version")
     for action in (path, remove):
         action.add_argument("id", metavar="ID")
     for action in (listing, install, update, check, path, remove):
@@ -90,7 +85,7 @@ def extract_zip(artifact, destination, max_bytes):
             parts = safe_parts(name.removesuffix("/"))
             key = tuple(part.casefold() for part in parts)
             mode = stat.S_IFMT(member.external_attr >> 16)
-            if (key[0] in {OWNER_MARKER, PIP_PENDING, UPDATE_PENDING, CANARY_PASSED} or key in seen
+            if (key[0] == RECEIPT or key in seen
                     or member.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
                     or mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG)):
                 raise ValueError(f"unsafe or duplicate ZIP member: {name!r}")
@@ -105,8 +100,10 @@ def extract_zip(artifact, destination, max_bytes):
 
 
 def bin_path(entry, directory, selector=None):
+    if not entry["bins"]:
+        raise ValueError(f"{entry['id']} has no CLI executable")
     if selector is None:
-        name = entry["bins"][0]
+        name = next(iter(entry["bins"]))
     else:
         matches = [name for name in entry["bins"] if selector.casefold() in {
             name.casefold(), Path(name).name.casefold(), Path(name).stem.casefold()}]
@@ -114,7 +111,7 @@ def bin_path(entry, directory, selector=None):
             raise ValueError(f"unknown or ambiguous bin {selector!r} for {entry['id']}")
         name = matches[0]
     parts = safe_parts(name)
-    if entry["kind"] == "link":
+    if entry.get("kind") == "link":
         for folder in os.get_exec_path():
             if folder and (candidate := Path(folder.strip('"')) / name).is_file():
                 return media_io.local_file(candidate)
@@ -122,119 +119,61 @@ def bin_path(entry, directory, selector=None):
     return media_io.local_file(directory.joinpath(*parts))
 
 
-def installed(entry, directory):
-    try:
-        if entry["kind"] != "link" and (directory / UPDATE_PENDING).exists():
-            return False
-        if entry["kind"] == "pip":
-            require_pip_ready(directory)
-        for name in entry["bins"]:
-            bin_path(entry, directory, name)
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def require_pip_ready(directory):
-    if (directory / PIP_PENDING).exists():
-        raise ValueError("pip tool installation is incomplete")
-    # Older pip versions used a separate ready file.
-    marker = OWNER_MARKER if (directory / OWNER_MARKER).exists() else PIP_READY
-    media_io.local_file(directory / marker)
-
-
-def write_marker(directory, entry, updating=False):
-    owner = {key: entry[key] for key in ("id", "version", "sha256")}
-    owner["check"] = {key: entry[key] for key in CHECK_FIELDS if key in entry}
-    with (directory / OWNER_MARKER).open("x", encoding="utf-8") as stream:
-        json.dump(owner, stream)
-    if updating:
-        (directory / UPDATE_PENDING).touch(exist_ok=False)
-
-
-def read_owner(directory, tool_id):
+def read_receipt(directory, tool_id):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", directory.name) or directory.name.endswith("."):
         return None
     try:
-        path = media_io.local_file(directory / OWNER_MARKER)
-        owner = json.loads(media_io.read(path, 4096))
-    except (ValueError, FileNotFoundError, RecursionError):
+        path = media_io.local_file(directory / RECEIPT)
+        receipt = json.loads(media_io.read(path, 64 * 1024))
+        if (not isinstance(receipt, dict) or receipt.get("id") != tool_id
+                or receipt.get("version") != directory.name or not is_digest(receipt.get("sha256"))):
+            return None
+        bins = receipt.get("bins")
+        if not isinstance(bins, dict) or not bins or not all(is_digest(digest) for digest in bins.values()):
+            return None
+        for name in bins:
+            safe_parts(name)
+        return receipt
+    except (OSError, ValueError, RecursionError):
         return None
-    if (isinstance(owner, dict) and owner.get("id") == tool_id and owner.get("version") == directory.name
-            and isinstance(owner.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}|TBD", owner["sha256"])):
-        if "check" not in owner or valid_saved_check(owner["check"]):
-            return owner
 
 
-def valid_saved_check(saved):
-    if not isinstance(saved, dict) or saved.get("kind") not in ("zip", "file", "pip"):
-        return False
-    bins, canary, limit = saved.get("bins"), saved.get("canary"), saved.get("max_bytes")
-    if (not isinstance(bins, list) or not bins or not all(isinstance(name, str) for name in bins)
-            or not isinstance(canary, dict) or type(limit) is not int or limit < 0):
-        return False
-    args, pattern, timeout = canary.get("argv"), canary.get("expect_regex"), canary.get("timeout_sec")
-    if (not isinstance(args, list) or not all(isinstance(arg, str) for arg in args)
-            or (not args and saved["kind"] != "file") or not isinstance(pattern, str)
-            or type(timeout) not in (int, float) or not 0 < timeout < 4_294_967):
-        return False
-    size = saved.get("size", 0)
-    if type(size) is not int or not 0 <= size <= limit:
-        return False
-    try:
-        re.compile(pattern)
-    except (re.error, OverflowError, RecursionError):
-        return False
-    return True
+def is_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
-def owns_version(directory, tool_id):
-    return read_owner(directory, tool_id) is not None
-
-
-def older_entry(entry, owner):
-    old = {key: value for key, value in entry.items() if key != "size"} | {
-        "version": owner["version"], "sha256": owner["sha256"],
-    }
-    saved = owner.get("check")
-    if isinstance(saved, dict) and saved.get("kind") in ("zip", "file", "pip"):
-        return old | {key: saved[key] for key in CHECK_FIELDS if key in saved}
-
-    # Earlier markers only recorded identity and digest. Recover versioned ZIP paths and canary patterns.
-    current = entry["version"]
-    previous = old["version"]
-
-    def substitute(text, escape):
-        version = escape(current)
-        if version in text:
-            return text.replace(version, escape(previous))
-        return text.replace(escape(current.split("-")[0]), escape(previous.split("-")[0]))
-
-    return old | {
-        "bins": [substitute(name, str) for name in entry["bins"]],
-        "canary": entry["canary"] | {
-            "argv": [substitute(arg, str) for arg in entry["canary"]["argv"]],
-            "expect_regex": substitute(entry["canary"]["expect_regex"], re.escape),
-        },
-    }
+def versions(target, tool_id):
+    if target.is_dir():
+        for directory in target.iterdir():
+            if (receipt := read_receipt(directory, tool_id)) is not None:
+                yield receipt, directory
 
 
 def installed_version(entry, target):
     current = target / entry["version"]
-    if installed(entry, current):
-        return entry, current
-    if entry["kind"] == "link" or not target.is_dir():
-        return None
-    candidates = []
-    for directory in target.iterdir():
-        if directory == current or (owner := read_owner(directory, entry["id"])) is None:
-            continue
-        previous = older_entry(entry, owner)
-        if installed(previous, directory):
-            candidates.append((previous, directory))
+    if (receipt := read_receipt(current, entry["id"])) is not None:
+        return receipt, current
+    candidates = list(versions(target, entry["id"]))
     if candidates and all(re.fullmatch(r"\d+(?:[.-]\d+)*", path.name) for _, path in candidates):
         return max(candidates, key=lambda row: tuple(map(int, re.split(r"[.-]", row[1].name))))
-    return max(candidates, default=None, key=lambda row: ((row[1] / OWNER_MARKER).stat().st_mtime_ns, row[1].name))
+    return max(candidates, default=None, key=lambda row: ((row[1] / RECEIPT).stat().st_mtime_ns, row[1].name))
+
+
+def link_on_path(entry, directory):
+    try:
+        for name in entry["bins"]:
+            bin_path(entry, directory, name)
+    except (OSError, ValueError):
+        return False
+    return bool(entry["bins"])
+
+
+def verify_bin(receipt, directory, selector):
+    path = bin_path(receipt, directory, selector)
+    digest = media_io.file_sha256(path)
+    if digest != receipt["bins"][path.relative_to(directory).as_posix()]:
+        raise ValueError(f"tool bin hash mismatch for {path}")
+    return path, digest
 
 
 def tool_directory(root, tool_id):
@@ -266,148 +205,76 @@ def tool_lock(root, tool_id):
         yield
 
 
-def clear_staging(stage):
-    # Keep the marker until the payload is gone so an interrupted cleanup can be retried.
-    work = media_io.local_path(stage / "work")
-    if work.exists():
-        shutil.rmtree(work)
-    (stage / STAGING_MARKER).unlink()
-    stage.rmdir()
-
-
-def warn_cleanup(path, exc):
-    print(f"tools: warning: could not remove {path}: {exc}", file=sys.stderr)
-
-
-@contextmanager
-def tool_staging(target):
-    target.mkdir(parents=True, exist_ok=True)
-    for stage in target.glob(f"{STAGING_PREFIX}*"):
-        try:
-            marker = media_io.local_file(stage / STAGING_MARKER)
-            if media_io.read(marker, 256) != target.name.encode("ascii"):
-                continue
-        except (ValueError, OSError):
-            continue
-        try:
-            clear_staging(stage)
-        except (OSError, ValueError) as exc:
-            warn_cleanup(stage, exc)
-    stage = Path(mkdtemp(prefix=STAGING_PREFIX, dir=target))
-    with (stage / STAGING_MARKER).open("xb") as marker:
-        marker.write(target.name.encode("ascii"))
-    try:
-        work = stage / "work"
-        work.mkdir()
-        yield work
-    finally:
-        try:
-            clear_staging(stage)
-        except (OSError, ValueError) as exc:
-            warn_cleanup(stage, exc)
-
-
 def show_link(entry, with_version=False):
     label = f"{entry['title']} {entry['version']}" if with_version else entry["title"]
     print(f"{label}: {entry['homepage']}\n{entry['notes']}")
 
 
-def install_tool(entry, root, directory, source, skip_current=False):
-    kind = entry["kind"]
-    if source is not None and kind not in {"zip", "file"}:
-        raise ValueError("--from requires a ZIP or file tool")
-    if kind == "link":
+def install_tool(entry, root, directory, source=None, *, update=False):
+    tool_id = entry["id"]
+    if entry["kind"] == "link":
+        if source is not None:
+            raise ValueError("--from requires a ZIP or file tool")
         show_link(entry)
         return
-    tool_id = entry["id"]
     target = tool_directory(root, tool_id)
-    with tool_lock(root, tool_id), tool_staging(target) as scratch:
-        current = installed(entry, directory)
-        if current:
-            if not skip_current:
-                install_version(entry, directory, source, scratch)
-            prune_versions(entry, directory, scratch)
-            if skip_current:
-                return "current"
-        else:
-            previous = installed_version(entry, target)
-            older = previous[1] if previous else next(older_versions(entry, directory), None)
-            if older is not None:
-                install_candidate(entry, directory, source, scratch, older.name)
-            else:
-                install_version(entry, directory, source, scratch)
-    print(f"{tool_id} {entry['version']}: {directory}")
-    return "installed"
+    with tool_lock(root, tool_id):
+        previous = installed_version(entry, target)
+        if previous and previous[1] == directory:
+            if source is not None:
+                with media_io.local_file(source).open("rb") as stream:
+                    verify_artifact(entry, tool_catalog.copy_artifact(stream, entry["max_bytes"]))
+            return "current"
+        if update and previous is None:
+            return "not installed"
+        media_io.local_path(directory)
+        if directory.exists():
+            raise ValueError(f"tool directory has no valid receipt at {directory}. Move it aside before installing")
+        install_version(entry, directory, source)
+        print(f"{tool_id} {entry['version']}: {directory}")
+        if previous:
+            version = previous[0]["version"]
+            print(f"older version {version} kept; run `contentflow tools remove {tool_id} --version {version}` to retire it")
+    return "updated" if update else "installed"
 
 
-def install_version(entry, directory, source, scratch, updating=False):
-    kind, tool_id = entry["kind"], entry["id"]
-    if kind in {"zip", "file"} and not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]):
-        raise ValueError(f"{tool_id} requires a verified catalog SHA-256 (current: {entry['sha256']})")
-    media_io.local_path(directory)
-    if ((directory / UPDATE_PENDING).is_file()
-            or kind == "pip" and (directory / PIP_PENDING).is_file()) and owns_version(directory, tool_id):
-        discard_version(directory, scratch)
-    if directory.exists():
-        if not installed(entry, directory) or not owns_version(directory, tool_id):
-            raise ValueError(f"incomplete or unowned tool directory at {directory}; move it aside before retrying")
-    elif kind == "pip":
-        install_pip(entry, directory, scratch, updating)
-    if kind in {"zip", "file"} and (source is not None or not directory.exists()):
-        install_artifact(entry, directory, source, scratch, updating)
-
-
-def install_pip(entry, directory, staged, updating=False):
-    # Venv console launchers embed absolute paths, so build at the final location.
-    staged = staged / "staged"
-    staged.mkdir()
-    write_marker(staged, entry, updating)
-    (staged / PIP_PENDING).touch(exist_ok=False)
-    directory.parent.mkdir(exist_ok=True)
-    staged.rename(directory)
-    try:
-        venv = directory / "venv"
-        subprocess.run([sys.executable, "-I", "-m", "venv", venv], check=True)
-        python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        subprocess.run([python, "-I", "-m", "pip", "--isolated", "install",
-                        "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
-                        f"{entry['id']}=={entry['version']}"], check=True,
-                       env=os.environ | {"PIP_CONFIG_FILE": os.devnull})
-        for name in entry["bins"]:
-            bin_path(entry, directory, name)
-        (directory / PIP_PENDING).unlink()
-    except BaseException:
-        directory.rename(staged)
-        raise
-
-
-def install_artifact(entry, directory, source, scratch, updating=False):
-    fd, name = mkstemp(prefix="artifact-", suffix=".partial", dir=scratch)
-    partial = Path(name)
-    with os.fdopen(fd, "wb") as target:
-        if source is None:
-            digest, size = tool_catalog.download(entry["url"], entry["max_bytes"], target)
-        else:
-            with media_io.local_file(source).open("rb") as stream:
-                digest, size = tool_catalog.copy_artifact(stream, entry["max_bytes"], target)
+def verify_artifact(entry, result):
+    digest, size = result
     if digest != entry["sha256"] or size != entry.get("size", size):
         raise ValueError(f"artifact hash or size mismatch for {entry['id']}")
-    if directory.exists():
-        return
-    staged = scratch / "staged"
-    staged.mkdir()
-    if entry["kind"] == "zip":
-        extract_zip(partial, staged, entry["max_bytes"])
-        partial.unlink()
-    else:
-        path = staged.joinpath(*safe_parts(entry["bins"][0]))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial.rename(path)
-    for name in entry["bins"]:
-        bin_path(entry, staged, name)
-    write_marker(staged, entry, updating)
-    directory.parent.mkdir(exist_ok=True)
-    staged.rename(directory)
+
+
+def install_version(entry, directory, source):
+    if not is_digest(entry["sha256"]):
+        raise ValueError(f"{entry['id']} requires a verified catalog SHA-256 (current: {entry['sha256']})")
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".staging-", dir=directory.parent) as scratch:
+        work = Path(scratch)
+        partial = work / "artifact.partial"
+        with partial.open("xb") as target:
+            if source is None:
+                result = tool_catalog.download(entry["url"], entry["max_bytes"], target)
+            else:
+                with media_io.local_file(source).open("rb") as stream:
+                    result = tool_catalog.copy_artifact(stream, entry["max_bytes"], target)
+        verify_artifact(entry, result)
+
+        staged = work / "staged"
+        staged.mkdir()
+        if entry["kind"] == "zip":
+            extract_zip(partial, staged, entry["max_bytes"])
+        else:
+            path = staged.joinpath(*safe_parts(entry["bins"][0]))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial.rename(path)
+        receipt = {key: entry[key] for key in ("id", "version", "sha256")}
+        receipt["bins"] = {name: media_io.file_sha256(bin_path(entry, staged, name)) for name in entry["bins"]}
+        if not check_tool(entry, staged):
+            raise ValueError(f"canary failed for {entry['id']} {entry['version']}")
+        pending = work / RECEIPT
+        pending.write_text(json.dumps(receipt), encoding="utf-8")
+        pending.rename(staged / RECEIPT)
+        staged.rename(directory)
 
 
 def run_canary(path, arguments, timeout):
@@ -438,11 +305,50 @@ def run_canary(path, arguments, timeout):
         return process.returncode, output.read(64 * 1024).decode("utf-8", errors="replace").splitlines(), timeout_detail
 
 
+def canary_command(entry, directory):
+    executable, *arguments = entry["canary"]["argv"]
+    path = bin_path(entry, directory, executable)
+    if path.suffix.lower() in {".bat", ".cmd"}:
+        raise ValueError("canary requires a native executable")
+    if any("{bin_dir}" in arg for arg in arguments):
+        bin_dir = bin_path(entry, directory).parent
+        arguments = [arg.replace("{bin_dir}", str(bin_dir)) for arg in arguments]
+    return path, arguments
+
+
+def check_link(entry, directory):
+    label = f"{entry['id']} (not managed)"
+    if not entry["bins"]:
+        print(f"{label} manual; not checked")
+        return
+    try:
+        path = bin_path(entry, directory)
+    except (OSError, ValueError):
+        print(f"{label} not found")
+        return
+    status, detail = "found", "version unavailable"
+    canary = entry["canary"]
+    if canary:
+        try:
+            executable, arguments = canary_command(entry, directory)
+            _, lines, _ = run_canary(executable, arguments, canary["timeout_sec"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            lines = []
+        for line in lines:
+            line = line.strip()
+            if re.search(canary["expect_regex"], line):
+                detail = line
+                version = re.search(r"\d+(?:\.\d+)*(?:[-+]\w[\w.-]*)?", line)
+                if version and not (version[0] == entry["version"] or version[0].startswith(entry["version"] + ".")):
+                    status = f"found (catalog {entry['version']})"
+                break
+    print(f"{label} {status}\t{path}\t{detail}")
+
+
 def check_tool(entry, directory):
     path = "-"
+    label = entry["id"]
     try:
-        if entry["kind"] == "pip":
-            require_pip_ready(directory)
         canary = entry["canary"]
         if entry["kind"] == "file":
             path = bin_path(entry, directory)
@@ -450,15 +356,9 @@ def check_tool(entry, directory):
                 digest, size = tool_catalog.copy_artifact(stream, entry["max_bytes"])
             if digest != entry["sha256"] or size != entry.get("size", size):
                 raise ValueError("file hash or size mismatch")
-            print(f"{entry['id']} OK\t{path}\t{entry['version']}")
+            print(f"{label} OK\t{path}\t{entry['version']}")
             return True
-        executable, *arguments = canary["argv"]
-        path = bin_path(entry, directory, executable)
-        if path.suffix.lower() in {".bat", ".cmd"}:
-            raise ValueError("canary requires a native executable")
-        if any("{bin_dir}" in arg for arg in arguments):
-            bin_dir = bin_path(entry, directory).parent
-            arguments = [arg.replace("{bin_dir}", str(bin_dir)) for arg in arguments]
+        path, arguments = canary_command(entry, directory)
         timeout = canary["timeout_sec"]
         returncode, lines, timeout_detail = run_canary(path, arguments, timeout)
         match = next((line.strip() for line in lines if re.search(canary["expect_regex"], line)), "")
@@ -468,93 +368,44 @@ def check_tool(entry, directory):
             detail += f" ({timeout_detail})"
         elif not ok:
             detail += f" (exit {returncode}, expected {canary['expect_regex']})"
-        print(f"{entry['id']} {'OK' if ok else 'FAIL'}\t{path}\t{detail}")
+        print(f"{label} {'OK' if ok else 'FAIL'}\t{path}\t{detail}")
         return ok
     except (OSError, ValueError) as exc:
-        print(f"{entry['id']} FAIL\t{path}\t{exc}")
+        print(f"{label} FAIL\t{path}\t{exc}")
         return False
 
 
-def remove_tool(root, entry):
+def check_installed(entry, receipt, directory):
+    try:
+        for name in receipt["bins"]:
+            path, _ = verify_bin(receipt, directory, name)
+    except (OSError, ValueError) as exc:
+        print(f"{entry['id']} FAIL\t{directory}\t{exc}")
+        return False
+    if receipt["version"] == entry["version"] and entry["kind"] != "file":
+        return check_tool(entry | {"bins": receipt["bins"]}, directory)
+    print(f"{entry['id']} OK\t{path}\t{receipt['version']}")
+    return True
+
+
+def remove_tool(root, entry, version=None):
     tool_id = entry["id"]
-    target = tool_directory(root, tool_id)
     if entry["kind"] == "link":
         raise ValueError(f"{tool_id} is a link entry and must be removed manually")
-    with tool_lock(root, tool_id):
-        if target.exists():
-            with tool_staging(target) as scratch:
-                versions = [version for version in target.iterdir() if owns_version(version, tool_id)]
-                if not versions:
-                    raise ValueError(f"no owned versions of {tool_id} at {target}")
-                for version in versions:
-                    discard_version(version, scratch)
-            if not any(target.iterdir()):
-                target.rmdir()
-    print(f"Removed local versions of {tool_id}")
-
-
-def discard_version(directory, scratch):
-    retired = scratch / "retired" / directory.name
-    retired.parent.mkdir(exist_ok=True)
-    directory.rename(retired)
-    shutil.rmtree(retired)
-
-
-def older_versions(entry, directory):
-    for older in directory.parent.iterdir():
-        try:
-            if older != directory and owns_version(older, entry["id"]):
-                yield older
-        except OSError as exc:
-            warn_cleanup(older, exc)
-
-
-def prune_versions(entry, directory, scratch):
-    receipt = directory / CANARY_PASSED
-    try:
-        if not owns_version(directory, entry["id"]) or not (older := list(older_versions(entry, directory))):
-            return
-        media_io.local_path(receipt)
-        # Existing installs may predate the receipt. Recheck before pruning their predecessors.
-        if not receipt.is_file():
-            if not check_tool(entry, directory):
-                return
-            receipt.touch(exist_ok=False)
-    except (OSError, ValueError) as exc:
-        warn_cleanup(directory, exc)
-        return
-    for version in older:
-        try:
-            discard_version(version, scratch)
-        except OSError as exc:
-            warn_cleanup(version, exc)
-
-
-def install_candidate(entry, directory, source, scratch, previous):
-    install_version(entry, directory, source, scratch, updating=True)
-    if not check_tool(entry, directory):
-        discard_version(directory, scratch)
-        raise ValueError(f"canary failed for {entry['version']}, kept {previous}")
-    (directory / UPDATE_PENDING).rename(directory / CANARY_PASSED)
-    prune_versions(entry, directory, scratch)
-
-
-def update_tool(entry, root, directory):
-    tool_id = entry["id"]
     target = tool_directory(root, tool_id)
     with tool_lock(root, tool_id):
-        if not target.exists():
-            return "not installed"
-        with tool_staging(target) as scratch:
-            previous = installed_version(entry, target)
-            if previous is None:
-                return "not installed"
-            if previous[1] == directory:
-                prune_versions(entry, directory, scratch)
-                return "current"
-            install_candidate(entry, directory, None, scratch, previous[0]["version"])
-    print(f"Updated {tool_id} from {previous[0]['version']} to {entry['version']}")
-    return "updated"
+        selected = [path for receipt, path in versions(target, tool_id)
+                    if version is None or receipt["version"] == version]
+        if not selected:
+            raise ValueError(f"no matching receipted versions of {tool_id} at {target}")
+        retired = media_io.local_path(root / ".retired")
+        retired.mkdir(exist_ok=True)
+        for directory in selected:
+            destination = retired / f"{tool_id}-{directory.name}-{time_ns()}"
+            if destination.exists():
+                raise ValueError(f"retirement destination already exists at {destination}")
+            directory.rename(destination)
+            print(f"Retired {tool_id} {directory.name} to {destination}. You may delete it.")
 
 
 def run_batch(action, rows, root):
@@ -566,10 +417,7 @@ def run_batch(action, rows, root):
             links.append(entry)
             continue
         try:
-            if action == "install":
-                result = install_tool(entry, root, directory, None, skip_current=True)
-            else:
-                result = update_tool(entry, root, directory)
+            result = install_tool(entry, root, directory, update=action == "update")
             counts[result] += 1
         except TOOL_ERRORS as exc:
             print(f"tools: {entry['id']}: {exc}", file=sys.stderr)
@@ -582,11 +430,11 @@ def run_batch(action, rows, root):
 
 
 def list_status(entry, target):
-    selected = installed_version(entry, target)
-    version = selected[0]["version"] if selected and entry["kind"] != "link" else None
     if entry["kind"] == "link":
-        status = "link"
-    elif version is None:
+        return entry | {"installed": link_on_path(entry, target), "installed_version": None, "status": "link"}
+    selected = installed_version(entry, target)
+    version = selected[0]["version"] if selected else None
+    if version is None:
         status = "not installed"
     elif version == entry["version"]:
         status = "current"
@@ -621,14 +469,15 @@ def run(args):
         elif action == "check":
             results = []
             for entry, directory in rows:
+                if entry["kind"] == "link":
+                    check_link(entry, directory)
+                    continue
                 selected = installed_version(entry, directory.parent)
                 if selected:
-                    results.append(check_tool(*selected))
+                    results.append(check_installed(entry, *selected))
                 elif tool_id is not None:
-                    if (directory / UPDATE_PENDING).exists() and entry["kind"] != "link":
-                        print(f"{tool_id} FAIL\t-\ttool update is incomplete")
-                        return 1
-                    results.append(check_tool(entry, directory))
+                    print(f"{tool_id} FAIL\t-\tno receipted version is installed")
+                    return 1
             return 0 if all(results) else 1
         elif action == "update" or action == "install" and tool_id is None:
             if action == "install" and args.source is not None:
@@ -639,17 +488,19 @@ def run(args):
             if action == "install":
                 install_tool(entry, root, directory, args.source)
             elif action == "path":
-                selected = installed_version(entry, directory.parent)
-                if selected:
-                    entry, directory = selected
-                elif entry["kind"] != "link" and (directory / UPDATE_PENDING).exists():
-                    raise ValueError("tool update is incomplete")
-                if entry["kind"] == "pip":
-                    require_pip_ready(directory)
-                path = bin_path(entry, directory, args.bin)
-                print(f"{path}\t{media_io.file_sha256(path)}")
+                if entry["kind"] == "link":
+                    print(f"{tool_id} (not managed)", file=sys.stderr)
+                    path = bin_path(entry, directory, args.bin)
+                    digest = media_io.file_sha256(path)
+                else:
+                    selected = installed_version(entry, directory.parent)
+                    if selected is None:
+                        raise ValueError(f"no receipted version of {tool_id} is installed")
+                    receipt, directory = selected
+                    path, digest = verify_bin(receipt, directory, args.bin)
+                print(f"{path}\t{digest}")
             else:
-                remove_tool(root, entry)
+                remove_tool(root, entry, args.version)
     except TOOL_ERRORS as exc:
         print(f"tools: {exc}", file=sys.stderr)
         return 2
