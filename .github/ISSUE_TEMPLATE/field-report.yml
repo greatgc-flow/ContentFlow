@@ -19,7 +19,7 @@ body:
       value: |
         ContentFlow (`contentflow --version`):
         Local AI (`engram-ai --version`):
-        Engram (`engram --version` or `engram pack list`):
+        Engram (`engram --version` and `engram pack list`):
         Windows (`(Get-CimInstance Win32_OperatingSystem).Version`):
   - type: dropdown
     id: feature

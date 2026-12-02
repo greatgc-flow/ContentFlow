@@ -108,13 +108,13 @@ Install tools, language files, voices, fonts and models separately. Keep each ex
 
 ### Tools that help before or after ContentFlow
 
-ContentFlow does not run the tools listed below.
+ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR still uses Poppler's `pdftoppm` as described above.
 
-| Need | Tool (official link) | How it fits |
+| Need | Tool or download | How it fits |
 | --- | --- | --- |
 | Convert documents to Markdown or text | [markitdown-gc](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
-| Check a PDF before OCR | [Poppler for Windows](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
-| Convert Office or HWP files to PDF before OCR | [LibreOffice](https://www.libreoffice.org/), [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word), or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or export from Word or Hancom Office when exact layout matters. |
+| Check a PDF before OCR | `pdftotext` and `pdfinfo` from the same [third-party Windows Poppler build](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
+| Convert Office or HWP files to PDF before OCR | [LibreOffice](https://www.libreoffice.org/), [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word), or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or Word for Office files. Use Hancom Office for HWP or HWPX. Export from the original app when exact layout matters. |
 | Convert between document formats | [Pandoc](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
 | Inspect image or media metadata | [ExifTool](https://exiftool.org/) | Read embedded metadata before using the file. |
 | Transcribe long recordings or use a GPU | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
@@ -202,17 +202,14 @@ The AI pack checks cloud status and the model digest before sending the prompt. 
 
 ## Report what you tried
 
-Field reports help verify real-scan OCR, Korean speech quality, Windows rendering and Ollama generation on Windows. These remain unverified. [Open a field report](https://github.com/greatgc-flow/ContentFlow/issues/new?template=field-report.yml)
+Field reports help verify real-scan OCR, Korean speech quality, narration, installs and updates, and Ollama generation on Windows. These remain unverified. [Open a field report](https://github.com/greatgc-flow/ContentFlow/issues/new?template=field-report.yml)
 
 Run this in the PowerShell session you used for the feature. For a standalone CLI outside your PATH, run `--version` using its full path in the venv.
 
 ```powershell
 if (Get-Command contentflow -ErrorAction SilentlyContinue) { contentflow --version }
 if (Get-Command engram-ai -ErrorAction SilentlyContinue) { engram-ai --version }
-if (Get-Command engram -ErrorAction SilentlyContinue) {
-    engram --version
-    if ($LASTEXITCODE -ne 0) { engram pack list }
-}
+if (Get-Command engram -ErrorAction SilentlyContinue) { engram --version; engram pack list }
 (Get-CimInstance Win32_OperatingSystem).Version
 ```
 
