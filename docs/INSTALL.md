@@ -105,13 +105,15 @@ contentflow tools check poppler
 contentflow tools path poppler pdftoppm
 ```
 
-The default storage is the ContentFlow pack's tools folder under the Engram shim or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` to use another folder. A managed version becomes visible after hash verification and a staging canary. Its `.contentflow-tool.json` receipt records the artifact and bin SHA-256 hashes. Folders without a valid receipt stay untouched and outside CLI inventory.
+The default storage is the ContentFlow pack's tools folder under the Engram shim or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` to use another folder. A managed version becomes visible after hash verification and a staging canary. Its `.contentflow-tool.json` receipt records the artifact, declared bins and SHA-256 hashes of all managed files. Keep the local tools directory and its receipts under your control.
 
-For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. `list` reports `broken (missing BIN)` if a receipted file is missing. `install` or `update` can repair that version through the staging canary and move the previous files to `.retired`. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `path` and `remove` print manual instructions for link entries.
+For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. `list` reports which versions have receipts. `check` and `path` verify all managed files in the catalog version if it has a receipt, or in the newest receipted version otherwise. Both commands direct you to `contentflow tools install ID` if verification fails. Keep extra DLLs, executables, manifests and `.local` entries out of directories that hold managed bins. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `path` and `remove` print manual instructions for link entries.
 
 `contentflow tools remove ID --version V` moves that receipted version intact to `.retired` inside the tools directory. Omit `--version` to retire all receipted versions of that tool. ContentFlow prints the destination, which you can delete yourself.
 
-`path` checks the selected managed bin against its receipt and returns its path and hash as two tab-separated fields. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
+Run `contentflow tools install ID` or `contentflow tools update ID` to repair the current version if a managed file is missing or changed, or if its receipt lists only bins. Repair verifies the replacement before moving the old tree intact to `.retired`. If repair is interrupted, close any programs using the tool and retry `contentflow tools install ID`. Add `--from FILE` to use a verified local artifact. If the old version was already retired, its files are still in `.retired`. If ContentFlow reports an unrecognized destination, move it aside before retrying. To finish an interrupted multi-version removal, rerun the same remove command.
+
+`path` returns the selected managed bin's path and hash as two tab-separated fields. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
 
 ```powershell
 $renderer = (contentflow tools path poppler pdftoppm) -split "\t", 2
@@ -146,7 +148,7 @@ ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR st
 | Transcribe long recordings or use a GPU | `contentflow tools install faster-whisper` or [manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
 | Draw diagrams or charts for a video | `contentflow tools install graphviz` or [manual download](https://graphviz.org/). Use `contentflow tools install mermaid-cli` for [manual setup](https://github.com/mermaid-js/mermaid-cli) with Node from Engram or your own setup. | Export a diagram or chart as an image for the video. |
 
-For markitdown-gc and faster-whisper, create and activate a separate venv for each tool, then run the matching command. Dependencies resolve from PyPI without pins.
+For markitdown-gc and faster-whisper, create and activate a separate venv for each tool, then run the matching command. These manual pip commands pin the named tools and resolve unpinned transitive dependencies from PyPI. The managed ContentFlow catalog does not verify those dependencies.
 
 ```powershell
 python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12
@@ -164,7 +166,7 @@ contentflow tools update --all
 ```
 
 Install all companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips current versions and prints manual setup instructions for link entries at the end.
-Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to tools with valid receipts. An upgrade publishes the new version only after its staging canary passes and keeps older versions in place. Retire an older version with the command printed by the upgrade.
+Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to receipted tools. An upgrade publishes the new version only after its staging canary passes and keeps older versions in place. Retire an older version with the command printed by the upgrade.
 
 ## Try a feature
 

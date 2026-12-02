@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 import unittest
 from unittest.mock import patch
 from urllib.request import Request
@@ -172,6 +173,8 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertEqual(json.loads((staged / tools_cli.RECEIPT).read_text(encoding="utf-8")), {
             "id": "fake", "version": "1.0", "sha256": sha256((self.scratch / "fixture.zip").read_bytes()).hexdigest(),
             "bins": {"bin/fake.exe": sha256((staged / "bin/fake.exe").read_bytes()).hexdigest()},
+            "files": {name: sha256((staged / name).read_bytes()).hexdigest()
+                      for name in ("bin/fake.exe", "bin/support.dll")},
         })
         os.rename(staged, destination)
 
@@ -285,20 +288,21 @@ class ToolCatalogTests(unittest.TestCase):
 
         with (patch.object(tools_cli, "run_canary", wraps=REAL_CANARY),
               patch.object(subprocess, "Popen", side_effect=start) as popen):
-            process = popen.return_value.__enter__.return_value
-            process.returncode = 0
+            process = popen.return_value
+            process.wait.return_value = 0
             self.assertEqual(self.cli(tool, "check", "fake"), (0, f"fake OK\t{executable}\tfixture 1.0", ""))
             process.wait.assert_called_once_with(timeout=5)
 
-    def test_canary_reads_at_most_64_kib(self):
-        with patch.object(subprocess, "Popen") as popen:
-            def start(argv, **options):
-                options["stdout"].write(b"x" * (64 * 1024) + b"beyond limit")
-                return popen.return_value
-
-            popen.side_effect = start
-            _, lines, _ = tools_cli.run_canary(Path(sys.executable), [], 5)
-        self.assertEqual(lines, ["x" * (64 * 1024)])
+    def test_timed_out_canary_never_publishes(self):
+        source, tool = self.archive()
+        with patch.object(tools_cli, "run_canary", return_value=(0, ["fixture 1.0"], "timed out")) as canary:
+            code, _, error = self.cli(tool, "install", "fake", "--from", source)
+        self.assertEqual(code, 2)
+        self.assertIn("canary failed", error)
+        canary.assert_called_once()
+        self.assert_clean()
+        self.assertIn("not installed", self.cli(tool, "list")[1])
+        self.assertEqual(self.cli(tool, "path", "fake")[0], 2)
 
     @unittest.skipUnless(os.name == "nt", "Windows process tree")
     def test_canary_timeout_kills_child_and_grandchild(self):
@@ -381,9 +385,10 @@ class ToolCatalogTests(unittest.TestCase):
         binary = directory / tool["bins"][0]
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"synthetic executable")
+        files = {tool["bins"][0]: sha256(binary.read_bytes()).hexdigest()}
         (directory / tools_cli.RECEIPT).write_text(json.dumps({
             "id": tool["id"], "version": version, "sha256": tool["sha256"],
-            "bins": {tool["bins"][0]: sha256(binary.read_bytes()).hexdigest()},
+            "bins": files, "files": files,
         }), encoding="utf-8")
 
     def test_install_all_continues_after_failure_and_prints_manual_tools_last(self):
@@ -422,6 +427,92 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertTrue(self.destination.is_dir())
         self.assertEqual(list((self.root / "truncated").iterdir()), [])
 
+    def test_changed_or_extra_dll_blocks_check_and_path(self):
+        source, tool = self.archive("bin/support.dll")
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        support = self.destination / "bin/support.dll"
+        extra = support.with_name("evil.dll")
+        original = support.read_bytes()
+        with patch.object(tools_cli, "run_canary") as canary:
+            support.write_bytes(b"changed")
+            self.assert_ineligible(tool)
+            support.write_bytes(original)
+            extra.write_bytes(b"unexpected")
+            self.assert_ineligible(tool)
+            self.assertEqual(extra.read_bytes(), b"unexpected")
+            canary.assert_not_called()
+        extra.unlink()
+        support.with_name("notes.txt").write_bytes(b"keep")
+        self.assertEqual(self.cli(tool, "check", "fake")[0], 0)
+        self.assertEqual(self.cli(tool, "path", "fake")[0], 0)
+
+    def assert_ineligible(self, tool):
+        for args, expected in [(("check",), 1), (("check", "fake"), 1), (("path", "fake"), 2)]:
+            result = self.cli(tool, *args)
+            self.assertEqual(result[0], expected, result)
+            self.assertIn("contentflow tools install fake", " ".join(result[1:]))
+            self.assertNotIn(str(self.destination.with_name("0.9")), " ".join(result[1:]))
+
+    def test_ineligible_receipt_blocks_every_route(self):
+        source, tool = self.archive("bin/support.dll")
+        self.seed_version(tool, "0.9")
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        marker = self.destination / tools_cli.RECEIPT
+        receipt = json.loads(marker.read_text(encoding="utf-8"))
+        for broken in (
+            {key: value for key, value in receipt.items() if key != "files"},
+            receipt | {"files": {"bin/support.dll": sha256(b"synthetic payload").hexdigest()}},
+            receipt | {"files": receipt["bins"]},
+            receipt | {"sha256": "0" * 64},
+        ):
+            with self.subTest(receipt=broken), patch.object(tools_cli, "run_canary") as canary:
+                marker.write_text(json.dumps(broken), encoding="utf-8")
+                self.assert_ineligible(tool)
+                canary.assert_not_called()
+                self.assertTrue(json.loads(self.cli(tool, "list", "--json")[1])[0]["installed"])
+
+    def test_canary_mutation_blocks_publication(self):
+        source, tool = self.archive("bin/support.dll")
+        self.seed_version(tool, "0.9")
+
+        def mutate(path, arguments, timeout):
+            path.with_name("support.dll").write_bytes(b"changed by canary")
+            return self.fake_canary(path, arguments, timeout)
+
+        with patch.object(tools_cli, "run_canary", side_effect=mutate) as canary:
+            self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 2)
+            canary.assert_called_once()
+        self.assert_clean()
+        code, output, _ = self.cli(tool, "path", "fake")
+        self.assertEqual(code, 0)
+        self.assertIn(str(self.destination.with_name("0.9")), output)
+
+    def test_large_inventory_receipt_round_trips(self):
+        source, tool = self.archive(*(f"data/member-{index:04}.txt" for index in range(1999)))
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        marker = self.destination / tools_cli.RECEIPT
+        self.assertGreater(marker.stat().st_size, 64 * 1024)
+        self.assertEqual(len(json.loads(marker.read_text(encoding="utf-8"))["files"]), 2000)
+        self.assertEqual(self.cli(tool, "path", "fake")[0], 0)
+
+    def test_manual_pip_tools_are_guidance_by_id_and_skipped_in_bulk(self):
+        catalog = tool_catalog.catalog()
+        rows = [catalog[name] for name in ("markitdown-gc", "faster-whisper")]
+        with patch.object(tools_cli, "install_version") as install:
+            for action in ("install", "update"):
+                for tool in rows:
+                    code, output, error = self.cli(rows, action, tool["id"])
+                    self.assertEqual((code, error), (0, ""))
+                    self.assertIn(tool["notes"], output)
+                for selector in (("--group", "docs", "--group", "speech"), ("--all",)):
+                    code, output, error = self.cli(rows, action, *selector)
+                    self.assertEqual((code, error), (0, ""))
+                    self.assertIn("skipped-link=2", output)
+                    for tool in rows:
+                        self.assertIn(tool["notes"], output)
+            install.assert_not_called()
+        self.assertFalse(self.root.exists())
+
     def test_missing_receipted_bin_can_be_repaired_by_install_and_update(self):
         name = "bin/second.exe"
         source, tool = self.archive(name)
@@ -432,7 +523,7 @@ class ToolCatalogTests(unittest.TestCase):
             with self.subTest(command=command[0]), self.stub_download(source):
                 binary.unlink()
                 user_file.write_text(command[0], encoding="utf-8")
-                self.assertIn(f"broken (missing {name})", self.cli(tool, "list")[1])
+                self.assertIn("\tcurrent\t", self.cli(tool, "list")[1])
                 with patch.object(tools_cli, "run_canary", return_value=(1, [], "")):
                     self.assertEqual(self.cli(tool, *command)[0], 2)
                 self.assertTrue(user_file.is_file())
@@ -446,6 +537,130 @@ class ToolCatalogTests(unittest.TestCase):
                 self.assertTrue(binary.is_file())
                 self.assertIn(command[0], {path.read_text(encoding="utf-8")
                                            for path in (self.root / ".retired").glob("fake-1.0-*/user.txt")})
+
+    def test_install_and_update_repair_corrupt_or_legacy_receipt(self):
+        source, tool = self.archive("bin/support.dll")
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        marker = self.destination / tools_cli.RECEIPT
+        sentinel = self.destination / "user.txt"
+        support = self.destination / "bin/support.dll"
+        for action in ("install", "update"):
+            for problem in ("payload", "legacy", "artifact"):
+                with self.subTest(action=action, problem=problem):
+                    receipt = json.loads(marker.read_text(encoding="utf-8"))
+                    if problem == "payload":
+                        support.write_bytes(b"changed")
+                    elif problem == "legacy":
+                        del receipt["files"]
+                    else:
+                        receipt["sha256"] = "0" * 64
+                    marker.write_text(json.dumps(receipt), encoding="utf-8")
+                    original = f"{action}-{problem}\n".encode()
+                    sentinel.write_bytes(original)
+                    args = ("--from", source) if action == "install" else ()
+                    with self.stub_download(source):
+                        result = self.cli(tool, action, "fake", *args)
+                    self.assertEqual(result[0], 0, result)
+                    self.assertEqual(support.read_bytes(), b"synthetic payload")
+                    self.assertEqual(self.cli(tool, "path", "fake")[0], 0)
+                    self.assertFalse(sentinel.exists())
+                    retired = list((self.root / ".retired").glob("fake-1.0-*/user.txt"))
+                    matches = [path for path in retired if path.read_bytes() == original]
+                    self.assertEqual(len(matches), 1)
+                    self.assertIn(str(matches[0].parent), result[1])
+
+    def test_remove_collision_or_sharing_failure_preserves_trees(self):
+        _, tool = self.archive()
+        self.seed_version(tool, "1.0")
+        sentinel = self.destination / "user.txt"
+        sentinel.write_bytes(b"live bytes")
+        retired = self.root / ".retired/fake-1.0-42"
+        retired.mkdir(parents=True)
+        prior = retired / "user.txt"
+        prior.write_bytes(b"retired bytes")
+        with patch.object(tools_cli, "time_ns", return_value=42):
+            collision = self.cli(tool, "remove", "fake")
+        self.assertEqual(collision[0], 2)
+        self.assertIn(str(retired), collision[2])
+        with (patch.object(tools_cli, "time_ns", return_value=43),
+              patch.object(Path, "rename", side_effect=PermissionError("sharing violation"))):
+            sharing = self.cli(tool, "remove", "fake")
+        self.assertEqual(sharing[0], 2)
+        self.assertIn(str(self.destination), sharing[2])
+        self.assertIn("contentflow tools remove fake", sharing[2])
+        self.assertEqual(sentinel.read_bytes(), b"live bytes")
+        self.assertEqual(prior.read_bytes(), b"retired bytes")
+
+    def test_repair_interrupted_between_renames_can_be_retried(self):
+        source, tool = self.archive("bin/support.dll")
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        original = b"user data\r\n"
+        (self.destination / "user.txt").write_bytes(original)
+        (self.destination / "bin/support.dll").unlink()
+
+        def interrupt_publish(path, destination):
+            if destination == self.destination and path.name == "staged":
+                raise KeyboardInterrupt
+            os.rename(path, destination)
+            return destination
+
+        with (patch.object(Path, "rename", autospec=True, side_effect=interrupt_publish),
+              redirect_stderr(StringIO()) as recovery, self.assertRaises(KeyboardInterrupt)):
+            tools_cli.install_tool(tool, self.root, self.destination, source)
+        self.assertFalse(self.destination.exists())
+        retired, = (self.root / ".retired").glob("fake-1.0-*")
+        self.assertEqual((retired / "user.txt").read_bytes(), original)
+        self.assertIn(str(retired), recovery.getvalue())
+        self.assertIn("contentflow tools install fake", recovery.getvalue())
+        self.assertEqual(self.cli(tool, "path", "fake")[0], 2)
+
+        stale = self.destination.parent / ".staging-dead/staged"
+        stale.mkdir(parents=True)
+        marker = stale / tools_cli.RECEIPT
+        receipt = (retired / tools_cli.RECEIPT).read_bytes()
+        marker.write_bytes(receipt)
+        (stale / "bin").mkdir()
+        (stale / "bin/fake.exe").write_bytes(b"synthetic executable")
+        (stale / "bin/support.dll").write_bytes(b"synthetic payload")
+        with patch.object(tools_cli, "run_canary") as canary:
+            self.assertIn("not installed", self.cli(tool, "list")[1])
+            self.assertEqual(self.cli(tool, "check")[0], 0)
+            self.assertEqual(self.cli(tool, "check", "fake")[0], 1)
+            self.assertEqual(self.cli(tool, "path", "fake")[0], 2)
+            self.assertEqual(self.cli(tool, "remove", "fake")[0], 2)
+            canary.assert_not_called()
+        self.assertEqual(marker.read_bytes(), receipt)
+        self.assertEqual(self.cli(tool, "install", "fake", "--from", source)[0], 0)
+        self.assertEqual(self.cli(tool, "path", "fake")[0], 0)
+        self.assertEqual((retired / "user.txt").read_bytes(), original)
+        self.assertEqual(marker.read_bytes(), receipt)
+
+    def test_remove_retry_retires_only_remaining_versions(self):
+        _, tool = self.archive()
+        expected = {version: f"data {version}\r\n".encode() for version in ("0.9", "1.0")}
+        for version, payload in expected.items():
+            self.seed_version(tool, version)
+            (self.destination.with_name(version) / "user.txt").write_bytes(payload)
+        real_rename = Path.rename
+        attempted = []
+
+        def fail_second(path, destination):
+            attempted.append(path.name)
+            if len(attempted) == 2:
+                raise PermissionError("sharing violation")
+            return real_rename(path, destination)
+
+        with patch.object(Path, "rename", autospec=True, side_effect=fail_second):
+            self.assertEqual(self.cli(tool, "remove", "fake")[0], 2)
+        self.assertFalse(self.destination.with_name(attempted[0]).exists())
+        self.assertTrue(self.destination.with_name(attempted[1]).exists())
+        self.assertEqual(self.cli(tool, "remove", "fake")[0], 0)
+        repeated = self.cli(tool, "remove", "fake")
+        self.assertEqual(repeated[0], 2)
+        self.assertIn("already absent", repeated[2])
+        for version, payload in expected.items():
+            retired, = (self.root / ".retired").glob(f"fake-{version}-*")
+            self.assertEqual((retired / "user.txt").read_bytes(), payload)
 
     def test_install_groups_run_once_in_catalog_order_and_exclude_other_groups(self):
         source, tool = self.archive()
@@ -547,7 +762,7 @@ class ToolCatalogTests(unittest.TestCase):
         binary.touch()
         marker = self.destination / tools_cli.RECEIPT
         with self.stub_download(source) as download:
-            for contents in (None, "bad JSON", '{"id":"fake","version":"1.0","bins":[]}'):
+            for contents in (None, "bad JSON", '{"id":"fake","version":"0.9","bins":[]}'):
                 with self.subTest(contents=contents):
                     if contents is not None:
                         marker.write_text(contents, encoding="utf-8")
@@ -599,3 +814,32 @@ class ToolCatalogTests(unittest.TestCase):
             self.assertEqual(refresh_tool_catalog.main([]), 0)
             self.assertEqual(path.read_bytes(), updated)
             self.assertEqual(download.call_count, 4)
+
+
+class CanaryRunnerTests(unittest.TestCase):
+    def test_noisy_canary_times_out_and_reads_at_most_64_kib(self):
+        script = "import sys, time; sys.stdout.buffer.write(b'x' * 1048576); sys.stdout.flush(); time.sleep(30)"
+        timeout = 3
+        started = monotonic()
+        code, lines, detail = REAL_CANARY(Path(sys.executable).resolve(), ["-I", "-c", script], timeout)
+        self.assertLessEqual(monotonic() - started, timeout + 10)
+        self.assertNotEqual(code, 0)
+        self.assertIn("timed out", detail)
+        self.assertEqual(lines, ["x" * (64 * 1024)])
+
+    def test_canary_cleanup_wait_is_bounded(self):
+        with (patch.object(subprocess, "Popen") as popen,
+              patch.object(subprocess, "run"),
+              patch.object(os, "killpg", create=True)):
+            process = popen.return_value
+            process.pid = 1234
+            expired = subprocess.TimeoutExpired("fixture", 1)
+            process.wait.side_effect = [expired, expired]
+            code, _, detail = REAL_CANARY(Path(sys.executable).resolve(), [], 1)
+        self.assertEqual(code, 1)
+        self.assertIn("cleanup", detail)
+        self.assertEqual(process.wait.call_count, 2)
+        self.assertEqual(process.wait.call_args_list[0].kwargs, {"timeout": 1})
+        self.assertGreaterEqual(process.wait.call_args.kwargs["timeout"], 0)
+        self.assertLessEqual(process.wait.call_args.kwargs["timeout"], 10)
+        process.__exit__.assert_not_called()

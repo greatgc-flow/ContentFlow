@@ -7,19 +7,21 @@ import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import re
-import shutil
 import signal
 import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
-from time import time_ns
+from time import monotonic, time_ns
 from zipfile import BadZipFile, ZipFile
 
 from . import media_io, tool_catalog
 
 RECEIPT = ".contentflow-tool.json"
+MAX_RECEIPT_BYTES = 16 * 1024 * 1024
 MAX_ZIP_MEMBERS = 100_000
+LOADABLE_SUFFIXES = (".dll", ".exe", ".com", ".manifest", ".local")
+CANARY_CLEANUP_TIMEOUT = 10
 WINDOWS_RESERVED = getattr(ntpath, "isreserved", lambda name: PureWindowsPath(name).is_reserved())
 TOOL_ERRORS = (OSError, ValueError, HTTPException, BadZipFile, RuntimeError, subprocess.CalledProcessError)
 
@@ -73,6 +75,7 @@ def safe_parts(name):
 
 
 def extract_zip(artifact, destination, max_bytes):
+    inventory = {}
     with ZipFile(artifact) as archive:
         members = archive.infolist()
         if len(members) > min(MAX_ZIP_MEMBERS, max_bytes // 30):
@@ -97,7 +100,8 @@ def extract_zip(artifact, destination, max_bytes):
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(member) as source, target.open("xb") as output:
-                    shutil.copyfileobj(source, output)
+                    inventory[name], _ = tool_catalog.copy_artifact(source, member.file_size, output)
+    return inventory
 
 
 def bin_path(entry, directory, selector=None):
@@ -120,20 +124,16 @@ def bin_path(entry, directory, selector=None):
     return media_io.local_file(directory.joinpath(*parts))
 
 
-def read_receipt(directory, tool_id):
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", directory.name) or directory.name.endswith("."):
+def read_receipt(directory, tool_id, *, version=None):
+    version = directory.name if version is None else version
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", version) or version.endswith("."):
         return None
     try:
         path = media_io.local_file(directory / RECEIPT)
-        receipt = json.loads(media_io.read(path, 64 * 1024))
+        receipt = json.loads(media_io.read(path, MAX_RECEIPT_BYTES))
         if (not isinstance(receipt, dict) or receipt.get("id") != tool_id
-                or receipt.get("version") != directory.name or not is_digest(receipt.get("sha256"))):
+                or receipt.get("version") != version):
             return None
-        bins = receipt.get("bins")
-        if not isinstance(bins, dict) or not bins or not all(is_digest(digest) for digest in bins.values()):
-            return None
-        for name in bins:
-            safe_parts(name)
         return receipt
     except (OSError, ValueError, RecursionError):
         return None
@@ -160,10 +160,6 @@ def installed_version(entry, target):
     return max(candidates, default=None, key=lambda row: ((row[1] / RECEIPT).stat().st_mtime_ns, row[1].name))
 
 
-def missing_bin(receipt, directory):
-    return next((name for name in receipt["bins"] if not directory.joinpath(*safe_parts(name)).is_file()), None)
-
-
 def link_on_path(entry, directory):
     try:
         for name in entry["bins"]:
@@ -173,12 +169,69 @@ def link_on_path(entry, directory):
     return bool(entry["bins"])
 
 
-def verify_bin(receipt, directory, selector):
-    path = bin_path(receipt, directory, selector)
-    digest = media_io.file_sha256(path)
-    if digest != receipt["bins"][path.relative_to(directory).as_posix()]:
-        raise ValueError(f"tool bin hash mismatch for {path}")
-    return path, digest
+def file_state(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def verify_payload(entry, receipt, directory):
+    if receipt is None or not is_digest(receipt.get("sha256")):
+        raise ValueError("invalid tool receipt")
+    bins, inventory = receipt.get("bins"), receipt.get("files")
+    if not isinstance(bins, dict) or not bins or not isinstance(inventory, dict):
+        raise ValueError("tool receipt has no complete inventory")
+    if any(not is_digest(digest) or inventory.get(name) != digest for name, digest in bins.items()):
+        raise ValueError("tool receipt inventory does not match its bins")
+    if receipt["version"] == entry["version"]:
+        if receipt["sha256"] != entry["sha256"] or bins.keys() != set(entry["bins"]):
+            raise ValueError("tool receipt does not match the current catalog")
+    if entry["kind"] == "file" and (inventory != bins or list(bins.values()) != [receipt["sha256"]]):
+        raise ValueError("tool file receipt does not match its artifact")
+
+    states = {media_io.local_path(directory): file_state(directory)}
+    paths = set()
+    names = set()
+    for name, digest in inventory.items():
+        parts = safe_parts(name)
+        key = name.casefold()
+        if key in names or parts[0].casefold() == RECEIPT or not is_digest(digest):
+            raise ValueError(f"invalid tool inventory entry: {name}")
+        names.add(key)
+        path = directory.joinpath(*parts)
+        if not path.is_file():
+            raise ValueError(f"missing {name}")
+        path = media_io.local_file(path)
+        states[path] = file_state(path)
+        paths.add(path)
+        if media_io.file_sha256(path) != digest:
+            kind = "bin" if name in bins else "payload"
+            raise ValueError(f"tool {kind} hash mismatch for {path}")
+
+    for folder in {directory.joinpath(*safe_parts(name)).parent for name in bins}:
+        states.setdefault(folder, file_state(folder))
+        for path in folder.iterdir():
+            if path.name.lower().endswith(LOADABLE_SUFFIXES) and path not in paths:
+                raise ValueError(f"unexpected loadable file: {path}")
+    if any(file_state(path) != state for path, state in states.items()):
+        raise ValueError("tool payload changed during verification")
+
+
+def verified_selection(entry, target):
+    selected = installed_version(entry, target)
+    if selected is not None:
+        receipt, directory = selected
+        marker = directory / RECEIPT
+        state = file_state(marker)
+        if read_receipt(directory, entry["id"]) != receipt:
+            raise ValueError("tool receipt changed during verification")
+        verify_payload(entry, receipt, directory)
+        if file_state(marker) != state:
+            raise ValueError("tool receipt changed during verification")
+    return selected
+
+
+def install_hint(tool_id):
+    return f"Run `contentflow tools install {tool_id}`."
 
 
 def tool_directory(root, tool_id):
@@ -225,22 +278,23 @@ def install_tool(entry, root, directory, source=None, *, update=False):
     target = tool_directory(root, tool_id)
     with tool_lock(root, tool_id):
         previous = installed_version(entry, target)
-        missing = missing_bin(*previous) if previous else None
         same_version = previous is not None and previous[1] == directory
-        if same_version and missing is None:
-            if source is not None:
-                with media_io.local_file(source).open("rb") as stream:
-                    verify_artifact(entry, tool_catalog.copy_artifact(stream, entry["max_bytes"]))
-            return "current"
+        if same_version:
+            try:
+                verify_payload(entry, *previous)
+            except (OSError, ValueError) as exc:
+                print(f"{tool_id} {entry['version']} broken ({exc})")
+            else:
+                if source is not None:
+                    with media_io.local_file(source).open("rb") as stream:
+                        verify_artifact(entry, tool_catalog.copy_artifact(stream, entry["max_bytes"]))
+                return "current"
         if update and previous is None:
             return "not installed"
-        if missing is not None:
-            print(f"{tool_id} {previous[0]['version']} broken (missing {missing})")
-        repair = same_version and missing is not None
+        if os.path.lexists(directory) and not same_version:
+            raise ValueError(f"unrecognized tool directory at {directory}. Move it aside. {install_hint(tool_id)}")
         media_io.local_path(directory)
-        if directory.exists() and not repair:
-            raise ValueError(f"tool directory has no valid receipt at {directory}. Move it aside before installing")
-        install_version(entry, directory, source, repair=repair)
+        install_version(entry, directory, source, repair=same_version)
         print(f"{tool_id} {entry['version']}: {directory}")
         if previous and not same_version:
             version = previous[0]["version"]
@@ -272,55 +326,87 @@ def install_version(entry, directory, source, *, repair=False):
         staged = work / "staged"
         staged.mkdir()
         if entry["kind"] == "zip":
-            extract_zip(partial, staged, entry["max_bytes"])
+            inventory = extract_zip(partial, staged, entry["max_bytes"])
         else:
-            path = staged.joinpath(*safe_parts(entry["bins"][0]))
+            name, = entry["bins"]
+            path = staged.joinpath(*safe_parts(name))
             path.parent.mkdir(parents=True, exist_ok=True)
             partial.rename(path)
+            inventory = {name: entry["sha256"]}
         receipt = {key: entry[key] for key in ("id", "version", "sha256")}
-        receipt["bins"] = {name: media_io.file_sha256(bin_path(entry, staged, name)) for name in entry["bins"]}
+        receipt["files"] = inventory
+        receipt["bins"] = {name: inventory[name] for name in entry["bins"] if name in inventory}
+        verify_payload(entry, receipt, staged)
         if not check_tool(entry, staged):
             raise ValueError(f"canary failed for {entry['id']} {entry['version']}")
         pending = work / RECEIPT
         pending.write_text(json.dumps(receipt), encoding="utf-8")
         pending.rename(staged / RECEIPT)
-        retired = retire_version(directory) if repair else None
+        staged_receipt = read_receipt(staged, entry["id"], version=entry["version"])
+        if staged_receipt != receipt:
+            raise ValueError("invalid staged tool receipt")
+        verify_payload(entry, staged_receipt, staged)
         try:
-            staged.rename(directory)
-        except OSError:
+            retired = retire_version(directory) if repair else None
+        except OSError as exc:
+            raise ValueError(f"could not retire {directory}: {exc}. {install_hint(entry['id'])}") from exc
+        try:
+            rename_to_absent(staged, directory)
+        except KeyboardInterrupt:
             if retired is not None:
-                retired.rename(directory)
+                print(f"Previous files kept at {retired}. {install_hint(entry['id'])}", file=sys.stderr)
             raise
+        except OSError as exc:
+            recovery = ""
+            if retired is not None:
+                try:
+                    rename_to_absent(retired, directory)
+                except OSError as rollback:
+                    recovery = f" Previous files kept at {retired}. Could not restore them: {rollback}."
+                    if os.path.lexists(directory):
+                        recovery += " Move the unrecognized destination aside."
+                else:
+                    recovery = f" Previous files restored at {directory}."
+            elif os.path.lexists(directory):
+                recovery = " Move the unrecognized destination aside."
+            raise ValueError(f"could not publish {directory}: {exc}.{recovery} {install_hint(entry['id'])}") from exc
         if retired is not None:
             print(f"Previous files kept at {retired}. You may delete them.")
 
 
 def run_canary(path, arguments, timeout):
     with TemporaryFile(mode="w+b") as output:
-        with subprocess.Popen([path, *arguments], cwd=path.parent, stdin=subprocess.DEVNULL,
-                              stdout=output, stderr=subprocess.STDOUT, shell=False,
-                              start_new_session=os.name != "nt") as process:
-            timeout_detail = ""
+        # Popen's context manager waits without a deadline on exit.
+        process = subprocess.Popen([path, *arguments], cwd=path.parent, stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=subprocess.STDOUT, shell=False,
+                                   start_new_session=os.name != "nt")
+        timeout_detail = ""
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timeout_detail = f"timed out after {timeout}s"
+            deadline = monotonic() + CANARY_CLEANUP_TIMEOUT
+            if os.name == "nt":
+                taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
+                try:
+                    subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)], check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=CANARY_CLEANUP_TIMEOUT)
+                except (OSError, subprocess.SubprocessError):
+                    process.kill()
+                    timeout_detail += ", taskkill could not stop the process tree"
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             try:
-                process.wait(timeout=timeout)
+                process.wait(timeout=max(0, deadline - monotonic()))
             except subprocess.TimeoutExpired:
-                timeout_detail = f"timed out after {timeout}s"
-                if os.name == "nt":
-                    taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
-                    try:
-                        subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)], check=True,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-                    except (OSError, subprocess.SubprocessError):
-                        process.kill()
-                        timeout_detail += ", taskkill could not stop the process tree"
-                else:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                process.wait()
+                timeout_detail += ", process cleanup timed out"
+            returncode = 1
         output.seek(0)
-        return process.returncode, output.read(64 * 1024).decode("utf-8", errors="replace").splitlines(), timeout_detail
+        return returncode, output.read(64 * 1024).decode("utf-8", errors="replace").splitlines(), timeout_detail
 
 
 def canary_command(entry, directory):
@@ -394,15 +480,9 @@ def check_tool(entry, directory):
 
 
 def check_installed(entry, receipt, directory):
-    try:
-        for name in receipt["bins"]:
-            path, _ = verify_bin(receipt, directory, name)
-    except (OSError, ValueError) as exc:
-        print(f"{entry['id']} FAIL\t{directory}\t{exc}")
-        return False
     if receipt["version"] == entry["version"] and entry["kind"] != "file":
-        return check_tool(entry | {"bins": receipt["bins"]}, directory)
-    print(f"{entry['id']} OK\t{path}\t{receipt['version']}")
+        return check_tool(entry, directory)
+    print(f"{entry['id']} OK\t{bin_path(receipt, directory)}\t{receipt['version']}")
     return True
 
 
@@ -410,9 +490,13 @@ def retire_version(directory):
     retired = media_io.local_path(directory.parents[1] / ".retired")
     retired.mkdir(exist_ok=True)
     destination = retired / f"{directory.parent.name}-{directory.name}-{time_ns()}"
-    if destination.exists():
-        raise ValueError(f"retirement destination already exists at {destination}")
-    return directory.rename(destination)
+    return rename_to_absent(directory, destination)
+
+
+def rename_to_absent(source, destination):
+    if os.path.lexists(destination):
+        raise FileExistsError(f"destination already exists at {destination}")
+    return source.rename(destination)
 
 
 def remove_tool(root, entry, version=None):
@@ -425,9 +509,16 @@ def remove_tool(root, entry, version=None):
         selected = [path for receipt, path in versions(target, tool_id)
                     if version is None or receipt["version"] == version]
         if not selected:
-            raise ValueError(f"no matching receipted versions of {tool_id} at {target}")
+            label = f"{tool_id} {version}" if version else tool_id
+            raise ValueError(f"{label} already absent at {target}")
         for directory in selected:
-            destination = retire_version(directory)
+            try:
+                destination = retire_version(directory)
+            except OSError as exc:
+                command = f"contentflow tools remove {tool_id}"
+                if version is not None:
+                    command += f" --version {version}"
+                raise ValueError(f"could not retire {directory}: {exc}. Retry with `{command}`.") from exc
             print(f"Retired {tool_id} {directory.name} to {destination}. You may delete it.")
 
 
@@ -459,8 +550,6 @@ def list_status(entry, target):
     version = selected[0]["version"] if selected else None
     if version is None:
         status = "not installed"
-    elif (missing := missing_bin(*selected)) is not None:
-        status = f"broken (missing {missing})"
     elif version == entry["version"]:
         status = "current"
     else:
@@ -500,12 +589,15 @@ def run(args):
                 if entry["kind"] == "link":
                     check_link(entry, directory)
                     continue
-                selected = installed_version(entry, directory.parent)
-                if selected:
-                    results.append(check_installed(entry, *selected))
-                elif tool_id is not None:
-                    print(f"{tool_id} FAIL\t-\tno receipted version is installed")
-                    return 1
+                try:
+                    selected = verified_selection(entry, directory.parent)
+                    if selected:
+                        results.append(check_installed(entry, *selected))
+                    elif tool_id is not None:
+                        raise ValueError("no receipted version is installed")
+                except (OSError, ValueError) as exc:
+                    print(f"{entry['id']} FAIL\t-\t{exc}. {install_hint(entry['id'])}")
+                    results.append(False)
             return 0 if all(results) else 1
         elif action == "update" or action == "install" and tool_id is None:
             if action == "install" and args.source is not None:
@@ -516,11 +608,15 @@ def run(args):
             if action == "install":
                 install_tool(entry, root, directory, args.source)
             elif action == "path":
-                selected = installed_version(entry, directory.parent)
-                if selected is None:
-                    raise ValueError(f"no receipted version of {tool_id} is installed")
-                receipt, directory = selected
-                path, digest = verify_bin(receipt, directory, args.bin)
+                try:
+                    selected = verified_selection(entry, directory.parent)
+                    if selected is None:
+                        raise ValueError(f"no receipted version of {tool_id} is installed")
+                    receipt, directory = selected
+                    path = bin_path(receipt, directory, args.bin)
+                    digest = receipt["bins"][path.relative_to(directory).as_posix()]
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f"{exc}. {install_hint(tool_id)}") from exc
                 print(f"{path}\t{digest}")
             else:
                 remove_tool(root, entry, args.version)
