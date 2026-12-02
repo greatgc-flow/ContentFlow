@@ -3,6 +3,14 @@ name: Pack release
 on:
   push:
     tags: ['contentflow-v*', 'ai-v*']
+  pull_request:
+    paths:
+      - '.github/workflows/pack-release.yml'
+      - 'tools/build_pack_release.py'
+      - 'tools/verify_pack_release.py'
+      - 'tools/probe_portable_install.py'
+      - 'pyproject.toml'
+      - 'packs/ai/pyproject.toml'
   workflow_dispatch:
     inputs:
       package:
@@ -15,7 +23,34 @@ permissions:
   contents: read
 
 jobs:
+  rehearsal:
+    # Pull requests build and verify both packs; nothing is uploaded or released.
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Build and verify both packs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($package in 'contentflow', 'ai') {
+            $output = Join-Path $env:RUNNER_TEMP "rehearsal-$package"
+            python -B tools/build_pack_release.py --package $package --out $output --publisher-label "greatgc-flow-$package" --bootstrap --source-date-epoch 1795824000
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -B tools/verify_pack_release.py $output
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Get-Content (Join-Path $output 'SHA256SUMS')
+          }
+
   build:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
