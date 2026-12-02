@@ -7,15 +7,15 @@ ContentFlow runs PDF OCR, transcription and speech synthesis locally, and previe
 | If you want | Use | Download |
 | --- | --- | --- |
 | ContentFlow without Engram | [A. Standalone ContentFlow](#a-standalone-contentflow) | `contentflow-X.Y.Z.zip` |
-| ContentFlow managed by Engram | [B. Engram + ContentFlow](#b-engram--contentflow) | `contentflow-X.Y.Z.zip` |
-| Local AI managed by Engram | [C. Engram + Local AI](#c-engram--local-ai) | `ai-X.Y.Z.zip` |
-| Both apps managed by Engram | [D. Both packs](#d-both-packs) | Both ZIPs |
+| ContentFlow managed by Engram | [B. Engram + ContentFlow](#b-engram--contentflow) | Engram downloads the ContentFlow pack |
+| Local AI managed by Engram | [C. Engram + Local AI](#c-engram--local-ai) | Engram downloads the AI pack |
+| Both apps managed by Engram | [D. Both packs](#d-both-packs) | Engram downloads both packs |
 
 For [Local AI without Engram](#standalone-local-ai), use the AI ZIP and your own Python environment. To run both apps without Engram, follow the two standalone recipes.
 
 ## Download and verify
 
-Get the Windows x64 Lite assets from [ContentFlow Releases](https://github.com/greatgc-flow/ContentFlow/releases). Keep each ZIP with its matching `.manifest.json`, `.sbom.json`, `.licenses.txt` and `SHA256SUMS` in a separate folder. Both releases use the same checksum filename. With Engram, run `engram pack list` first and download the version it lists for your pack. Engram checks the ZIP against the approved release shipped with your Engram version.
+For a standalone or offline install, get the Windows x64 Lite assets from ContentFlow Releases. Keep each ZIP with its matching `.manifest.json`, `.sbom.json`, `.licenses.txt` and `SHA256SUMS` in a separate folder. Both releases use the same checksum filename. For an offline Engram install, run `engram pack list` first and download the version it lists for your pack. Engram checks the ZIP against the approved release in its signed catalog. [ContentFlow Releases](https://github.com/greatgc-flow/ContentFlow/releases)
 
 Open PowerShell in the download folder. Replace `X.Y.Z` with the release version, or use `ai-X.Y.Z.zip` for Local AI. Compare each computed hash with the line for that filename in `SHA256SUMS`. Letter case can differ. If a file is missing or any hash differs, download the release files again before installing.
 
@@ -43,12 +43,12 @@ The bundled example reports a **25% relative decrease**. For later examples, use
 
 ### B. Engram + ContentFlow
 
-For setups B–D, open an Engram terminal in the folder with your verified ZIPs or replace the relative example paths with full ones. Engram uses its own managed Python. If ContentFlow needs it, run `engram python install 3.12` while online. `--dry-run` checks the ZIP before installing. Approve the install when prompted or add `--yes` for a noninteractive install.
+For setups B–D, open an Engram terminal. When a verified ZIP is missing, Engram downloads it from the URL in its signed catalog after you approve the install. `--dry-run` shows the URL and size for a pending download. Add `--yes` for a noninteractive install. Engram uses its own managed Python. If ContentFlow needs it, run `engram python install 3.12` while online.
 
 ```powershell
 engram pack list
-engram pack install contentflow --from .\contentflow-X.Y.Z.zip --dry-run
-engram pack install contentflow --from .\contentflow-X.Y.Z.zip
+engram pack install contentflow --dry-run
+engram pack install contentflow
 contentflow brief preview
 ```
 
@@ -58,24 +58,26 @@ Engram uses an available managed Python 3.12, 3.13 or 3.14 for this pack. If non
 
 ```powershell
 engram pack list
-engram pack install ai --from .\ai-X.Y.Z.zip --dry-run
-engram pack install ai --from .\ai-X.Y.Z.zip
+engram pack install ai --dry-run
+engram pack install ai
 engram-ai --help
 ```
 
 ### D. Both packs
 
-Replace the two example paths with the verified ZIP paths. The versions can differ. Both packs can use managed Python 3.12.
+Both packs can use managed Python 3.12.
 
 ```powershell
 engram pack list
-engram pack install contentflow --from .\contentflow\contentflow-X.Y.Z.zip
-engram pack install ai --from .\ai\ai-X.Y.Z.zip
+engram pack install contentflow
+engram pack install ai
 contentflow brief preview
 engram-ai --help
 ```
 
-Outside an Engram terminal, use `<Engram root>\bin\contentflow.cmd` or `<Engram root>\bin\engram-ai.cmd`. For example, run `& 'C:\Engram\bin\contentflow.cmd' brief preview` in PowerShell. Automatic downloads with `engram pack install contentflow` are **planned**. Use `--from` with a local ZIP today.
+For an offline installation, or if the catalog has no download URL for the release, supply a verified ZIP with `--from`. Run `engram pack install contentflow --from .\contentflow-X.Y.Z.zip` or `engram pack install ai --from .\ai-X.Y.Z.zip` from the download folder. Replace `X.Y.Z` with the version listed by Engram.
+
+Outside an Engram terminal, use `<Engram root>\bin\contentflow.cmd` or `<Engram root>\bin\engram-ai.cmd`. For example, run `& 'C:\Engram\bin\contentflow.cmd' brief preview` in PowerShell.
 
 ### Standalone Local AI
 
@@ -177,7 +179,7 @@ The AI pack checks cloud status and the model digest before sending the prompt. 
 
 | Task | What to do |
 | --- | --- |
-| Update an Engram-managed pack | Update Engram first with `engram update --without-pack`. Reopen its terminal, run `engram pack list` and verify the matching ZIP. Copy it into `<Engram root>\_sys\data\packages\artifacts` as `<ZIP SHA-256>.zip` using lowercase hex. Run `engram update`. [PowerShell copy commands](https://github.com/greatgc-flow/Engram/blob/main/docs/packs_guide.md#update-a-pack) |
+| Update an Engram-managed pack | Update Engram first with `engram update --without-pack`. Reopen its terminal, close the app and approve the patch in `engram update`. Engram downloads a missing archive if the catalog supplies a URL. For offline updates, place the verified ZIP in the pack cache first. [PowerShell copy commands](https://github.com/greatgc-flow/Engram/blob/main/docs/packs_guide.md#update-a-pack) |
 | Remove an Engram-managed pack | Close the app. Preview with `engram pack remove contentflow --dry-run`, then run `engram pack remove contentflow`. Use `ai` for Local AI. This keeps pack data for reinstall. Use an Engram version that includes `pack remove`. |
 | Update or remove a standalone app | For an update, repeat the standalone steps with the new wheel and a fresh venv. To remove the app, delete its venv after closing it. Keep your projects, inputs, outputs and models in separate folders. |
 | Install offline | Download and verify the ZIPs, Python if needed, and any feature tools and data on a connected computer. Copy them locally. The standalone pip commands use only the wheel. Engram needs the matching approved pack ZIP and compatible managed Python. If Python is missing, put the exact archive Engram requests in `<Engram root>\_sys\data\setup-files\python-archives`. Stage Ollama and its chosen model before going offline. |
