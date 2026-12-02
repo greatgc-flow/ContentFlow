@@ -215,3 +215,21 @@ because every commit is contained in it, and their branches were
 deleted. The remaining branches are `main`, the frozen design baseline
 `design/pre-tdd-v03` and `test/portable-pack-install`. Each closed PR
 keeps its page, native CI receipts and a branch restore button.
+
+## Pack release checkpoint (2026-12-02)
+
+[#13](https://github.com/greatgc-flow/ContentFlow/pull/13) is merged.
+ContentFlow and the AI pack are MIT and at 0.1.0.
+`tools/build_pack_release.py` builds a normalized ZIP (the wheel and
+`runtime.lock`) with manifest, SBOM, license and `SHA256SUMS` sidecars.
+`tools/verify_pack_release.py` checks them and smoke-tests an offline
+install. Packaged sources are pinned to LF, so hosted Windows 3.12.10 and
+local 3.12.14 builds match byte for byte. `pack-release.yml` rehearses on
+pull requests and creates a draft release only for `contentflow-v*` and
+`ai-v*` tags. Release steps: [PACK_RELEASE.md](PACK_RELEASE.md). User
+guide: [docs/INSTALL.md](../docs/INSTALL.md).
+
+The Hindsight closure is not shipped. The first AI release is the
+dependency-free `engram-ai-pack` wheel. Tagging and publishing need owner
+approval. The Engram side (`engram pack`, signed catalog) is in Engram
+#187 and #188.
