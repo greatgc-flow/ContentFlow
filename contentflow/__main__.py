@@ -3,6 +3,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from importlib import metadata
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +15,11 @@ from .workflow import plan
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="contentflow", description="Plan and review local content production.")
+    try:
+        version = metadata.version("contentflow")
+    except metadata.PackageNotFoundError:
+        version = "unknown"
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     brief = commands.add_parser("brief", help="preview the bundled evidence brief")
     preview = brief.add_subparsers(required=True, metavar="ACTION").add_parser(

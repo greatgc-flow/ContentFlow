@@ -1,0 +1,80 @@
+name: Field report
+description: Share what happened when you tried a ContentFlow or Local AI feature.
+labels: [field-report]
+body:
+  - type: dropdown
+    id: setup
+    attributes:
+      label: Setup
+      options:
+        - A standalone
+        - B Engram+ContentFlow
+        - C Engram+Local AI
+        - D both
+        - standalone Local AI
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      value: |
+        ContentFlow (`contentflow --version`):
+        Local AI (`engram-ai --version`):
+        Engram (`engram --version` and `engram pack list`):
+        Windows (`(Get-CimInstance Win32_OperatingSystem).Version`):
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Feature
+      options:
+        - OCR a PDF page
+        - Transcribe
+        - Narration
+        - Workflow preview
+        - Ollama generate
+        - Install-update-remove
+        - Other
+  - type: textarea
+    id: tools
+    attributes:
+      label: Tools and versions
+      description: Include versions such as the output of `tesseract --version` or the whisper model filename.
+  - type: dropdown
+    id: input
+    attributes:
+      label: Input
+      description: For a real file, give only its kind in Quality notes, such as scanned PDF or WAV.
+      options:
+        - synthetic sample
+        - real file
+  - type: textarea
+    id: command
+    attributes:
+      label: What I ran
+      description: Paste the exact command with private paths and values redacted.
+      render: shell
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - worked
+        - worked with fixes
+        - failed
+  - type: textarea
+    id: quality
+    attributes:
+      label: Quality notes
+      description: Include details such as accuracy, timing or speed.
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or error
+      description: Share only a redacted excerpt.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed personal, confidential and case data; I attached no private files
+          required: true
