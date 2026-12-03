@@ -28,4 +28,4 @@ The bundled preview reports a **25% relative decrease** and needs only Python. F
 
 - [Integration delta](design/INTEGRATION_DELTA.md) describes the product and host boundaries. Its explicit lifecycle decisions take precedence over the historical baselines.
 - [ContentFlow domain v0.1](design/contentflow-v0.1/README.md) and [Engram optional package platform v0.3](design/engram-package-platform-v0.3/README.md) are historical design snapshots with preserved contract and acceptance IDs.
-- [Cross-repository gates](planning/CROSS_REPO_GATES.md), [integration acceptance scenarios](planning/INTEGRATION_ACCEPTANCE.csv), and [work handoff](planning/WORK_HANDOFF.md) record development and verification requirements.
+- [Cross-repository gates](planning/CROSS_REPO_GATES.md), [integration acceptance scenarios](planning/INTEGRATION_ACCEPTANCE.csv), and [work handoff](development/WORK_HANDOFF.md) record development and verification requirements.
