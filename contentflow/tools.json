@@ -88,11 +88,11 @@
     "id": "tessdata-eng",
     "group": "ocr",
     "title": "Tesseract fast English data",
-    "version": "65727574dfcd264acbb0c3e07860e4e9e9b22185",
+    "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
     "homepage": "https://github.com/tesseract-ocr/tessdata_fast",
     "license": "Apache-2.0",
     "kind": "file",
-    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata",
+    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
     "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
     "max_bytes": 8388608,
     "bins": [
@@ -113,11 +113,11 @@
     "id": "tessdata-kor",
     "group": "ocr",
     "title": "Tesseract fast Korean data",
-    "version": "65727574dfcd264acbb0c3e07860e4e9e9b22185",
+    "version": "87416418657359cb625c412a48b6e1d6d41c29bd",
     "homepage": "https://github.com/tesseract-ocr/tessdata_fast",
     "license": "Apache-2.0",
     "kind": "file",
-    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/kor.traineddata",
+    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/kor.traineddata",
     "sha256": "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2",
     "max_bytes": 8388608,
     "bins": [
@@ -138,12 +138,12 @@
     "id": "whisper-cpp",
     "group": "speech",
     "title": "whisper.cpp CPU",
-    "version": "1.8.2",
+    "version": "b5907",
     "homepage": "https://github.com/ggml-org/whisper.cpp",
     "license": "MIT",
     "kind": "zip",
-    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip",
-    "sha256": "b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+    "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
     "max_bytes": 67108864,
     "bins": [
       "Release/whisper-cli.exe"
@@ -159,8 +159,8 @@
     "used_by": [
       "media transcribe --engine"
     ],
-    "notes": "Windows x64 CPU build. The canary checks the CLI help. Install a compatible Whisper model separately.",
-    "size": 3832432
+    "notes": "Windows x64 CPU build b5907, the build of the whisper.cpp 1.9.6 release. The canary checks the CLI help. Install a compatible Whisper model separately.",
+    "size": 9168428
   },
   {
     "id": "whisper-model-base",

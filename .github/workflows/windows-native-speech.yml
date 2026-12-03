@@ -43,8 +43,8 @@ jobs:
             },
             @{
               Path = $whisperZip
-              Url = 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip'
-              Sha = 'b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732'
+              Url = 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip'
+              Sha = 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b'
             },
             @{
               Path = $model

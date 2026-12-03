@@ -35,7 +35,7 @@ source bytes.
 The workflow pins the [Windows Poppler bundle](https://github.com/oschwartz10612/poppler-windows/releases/tag/v26.09.0-0)
 and the [Tesseract 5.5.3 release asset](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.3).
 It verifies archive digests before extraction. It extracts the Tesseract
-bundle without running the installer and verifies the separate [English language data](https://github.com/tesseract-ocr/tessdata_fast/blob/65727574dfcd264acbb0c3e07860e4e9e9b22185/eng.traineddata). The
+bundle without running the installer and verifies the separate [English language data](https://github.com/tesseract-ocr/tessdata_fast/blob/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata). The
 Basic User probe runs Poppler and Tesseract by absolute path with PATH scoped
 to the Windows system folders. Outputs and tool bundles stay in runner
 scratch space.
@@ -64,6 +64,6 @@ Pass the canvas dimensions and bytes to `scanned_pdf` in the probe.
 The tracker pins the committed raster PDF across platforms.
 
 The Windows workflow verifies the separate
-[Korean language data](https://github.com/tesseract-ocr/tessdata_fast/blob/65727574dfcd264acbb0c3e07860e4e9e9b22185/kor.traineddata)
+[Korean language data](https://github.com/tesseract-ocr/tessdata_fast/blob/87416418657359cb625c412a48b6e1d6d41c29bd/kor.traineddata)
 from the same revision as the English data. This sample exercises native
 execution and Unicode evidence. It does not measure quality on real scans.
