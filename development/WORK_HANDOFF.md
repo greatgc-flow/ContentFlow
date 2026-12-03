@@ -236,6 +236,8 @@ approval. The Engram side (`engram pack`, signed catalog) is in Engram
 
 ## Agent context (moved from assistant memory, 2026-12-03)
 
+- Owner request ledger and backlog for both repositories: [Engram OWNER_REQUESTS.md](https://github.com/greatgc-flow/Engram/blob/main/docs/development/OWNER_REQUESTS.md).
+
 - 0.2.0 (2026-12-03): released as `contentflow-v0.2.0` (36f1406; public ZIP sha256 08657af3...9579b matches a fresh tag rebuild) and pinned by Engram v3.13.0 catalog sequence 2. It implements CF-1..CF-7 of the Engram [train design](https://github.com/greatgc-flow/Engram/blob/main/docs/development/optional-pack/TRAIN_v3.13.0_DESIGN.md) (whole-payload receipts, intact retirement, bounded canary cleanup, sources show, README/INSTALL migration); ag.effort + cc.effort AGREE.
 - Current ContentFlow 0.1.0 and AI 0.1.0 archives are published; release verification and reproducible rebuild receipts are recorded above. Engram main carries the signed catalog (sequence 1); the Engram v3.13.0 core release with catalog sequence 2 (ContentFlow 0.2.0 + AI 0.1.0) is pending. Recheck remote state before relying on integration details.
 - Owner-selected production signing custody is encrypted Ed25519 keys outside Git, with DPAPI-protected passphrases; keep backups offline. Never put keys/passphrases in CI or the repository. Engram's `pack_catalog.py sign --passin-env` reads the passphrase from an environment variable (see Engram PACK_SIGNING.md).
