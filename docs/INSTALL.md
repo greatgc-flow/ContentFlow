@@ -157,6 +157,8 @@ python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12
 python -m pip install --index-url https://pypi.org/simple faster-whisper==1.2.1
 ```
 
+To update, activate the venv and run `python -m pip install -U markitdown-gc` or `python -m pip install -U faster-whisper`. `python -m pip list --outdated` lists available updates. Inside Engram, use the [pip tool commands in the Engram packs guide](https://github.com/greatgc-flow/Engram/blob/main/docs/packs_guide.md#manage-pip-tools-yourself). They create one venv per tool and can update all of them with one command.
+
 With the markitdown-gc venv active, `contentflow tools check markitdown-gc` calls `markitdown-gc --version`. Faster-whisper is a Python library, so its check reports `manual; not checked`.
 
 ### Install or update everything
