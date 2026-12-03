@@ -238,6 +238,7 @@ approval. The Engram side (`engram pack`, signed catalog) is in Engram
 
 - Owner request ledger and backlog for both repositories: [Engram OWNER_REQUESTS.md](https://github.com/greatgc-flow/Engram/blob/main/docs/development/OWNER_REQUESTS.md).
 
+- 0.2.1 (2026-12-03): released as `contentflow-v0.2.1` (#18, tag on 8dca3dc; ZIP sha256 2ec056bc...0085c, verify_pack_release PASS). Version bump only, carrying the #17 tool catalog (whisper.cpp 1.9.6 build b5907, tessdata 8741641). Pinned by Engram v3.13.1 catalog sequence 3; installed 0.2.0 updates as a compatible patch.
 - 0.2.0 (2026-12-03): released as `contentflow-v0.2.0` (36f1406; public ZIP sha256 08657af3...9579b matches a fresh tag rebuild) and pinned by Engram v3.13.0 catalog sequence 2. It implements CF-1..CF-7 of the Engram [train design](https://github.com/greatgc-flow/Engram/blob/main/docs/development/optional-pack/TRAIN_v3.13.0_DESIGN.md) (whole-payload receipts, intact retirement, bounded canary cleanup, sources show, README/INSTALL migration); ag.effort + cc.effort AGREE.
 - Owner decisions (2026-12-03): MarkItDown GC, PeerHub, faster-whisper, the Hindsight dependency closure and similar pip packages get manual install guidance only. Hindsight and PostgreSQL/pgvector are outside Engram and AI pack management, including database provisioning.
 - The Rev. 0.6 plan (WP0-WP10, including Hermes) is closed, superseded by Engram core and signed optional packs. Verify remaining Windows portability cases on demand when a field report shows a failure (BL-02 folded into BL-04).
