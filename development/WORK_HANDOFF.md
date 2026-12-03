@@ -80,7 +80,7 @@ WP1 advanced independently to a7f76db in draft Engram #146 while this work ran. 
 
 - ContentFlow implements selected-page OCR, whisper.cpp STT and eSpeak NG TTS.
   Read [the working component map](../development/PACKAGE_BOUNDARIES.md) and
-  [speech receipts and limits](MEDIA_SPEECH.md). Review actions remain local and
+  [speech receipts and limits](../planning/MEDIA_SPEECH.md). Review actions remain local and
   separate from package lifecycle.
 - Local suite passed 61 tests. A Linux socket-denied real CLI test produced two
   byte-identical Korean speech samples compared with prior canaries. The two
@@ -239,7 +239,8 @@ approval. The Engram side (`engram pack`, signed catalog) is in Engram
 - Owner request ledger and backlog for both repositories: [Engram OWNER_REQUESTS.md](https://github.com/greatgc-flow/Engram/blob/main/docs/development/OWNER_REQUESTS.md).
 
 - 0.2.0 (2026-12-03): released as `contentflow-v0.2.0` (36f1406; public ZIP sha256 08657af3...9579b matches a fresh tag rebuild) and pinned by Engram v3.13.0 catalog sequence 2. It implements CF-1..CF-7 of the Engram [train design](https://github.com/greatgc-flow/Engram/blob/main/docs/development/optional-pack/TRAIN_v3.13.0_DESIGN.md) (whole-payload receipts, intact retirement, bounded canary cleanup, sources show, README/INSTALL migration); ag.effort + cc.effort AGREE.
-- Current ContentFlow 0.1.0 and AI 0.1.0 archives are published; release verification and reproducible rebuild receipts are recorded above. Engram main carries the signed catalog (sequence 1); the Engram v3.13.0 core release with catalog sequence 2 (ContentFlow 0.2.0 + AI 0.1.0) is pending. Recheck remote state before relying on integration details.
+- Owner decisions (2026-12-03): MarkItDown GC, PeerHub, faster-whisper, the Hindsight dependency closure and similar pip packages get manual install guidance only. Hindsight and PostgreSQL/pgvector are outside Engram and AI pack management, including database provisioning.
+- The Rev. 0.6 plan (WP0-WP10, including Hermes) is closed, superseded by Engram core and signed optional packs. Verify remaining Windows portability cases on demand when a field report shows a failure (BL-02 folded into BL-04).
 - Owner-selected production signing custody is encrypted Ed25519 keys outside Git, with DPAPI-protected passphrases; keep backups offline. Never put keys/passphrases in CI or the repository. Engram's `pack_catalog.py sign --passin-env` reads the passphrase from an environment variable (see Engram PACK_SIGNING.md).
 - ContentFlow archives are separate release assets; Engram core catalogs pin their digests. ContentFlow does not own host installation or catalog mutation.
 - The owner-requested standalone and Engram install guide is [docs/INSTALL.md](../docs/INSTALL.md). A 2026-12-03 audit against current CLI help and code found every use case covered and added offline managed-tool install, the `.staging-*` leftover and the unpinned PATH `link` tools note.

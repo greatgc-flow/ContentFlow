@@ -1,6 +1,6 @@
 # Install and use ContentFlow
 
-ContentFlow runs PDF OCR, transcription and speech synthesis locally, and previews media workflows. The separate Local AI pack checks local providers and generates text through Ollama. Either app works on its own.
+ContentFlow Lite 0.2.0 runs PDF OCR, transcription and speech synthesis locally and previews media workflows. The separate AI Lite 0.1.0 pack checks local providers and generates text through Ollama. Either app works on its own.
 
 ## Pick your setup
 
@@ -45,7 +45,7 @@ The bundled example reports a **25% relative decrease**. For later examples, use
 
 ### B. Engram + ContentFlow
 
-For setups B–D, open an Engram terminal. When a verified ZIP is missing, Engram downloads it from the URL in its signed catalog after you approve the install. `--dry-run` shows the URL and size for a pending download. Add `--yes` for a noninteractive install. Engram uses its own managed Python. If ContentFlow needs it, run `engram python install 3.12` while online.
+For setups B–D, open an Engram v3.13.0 terminal. When a verified ZIP is missing, Engram downloads it from the URL in its signed catalog after you approve the install. `--dry-run` shows the URL and size for a pending download. Add `--yes` for a noninteractive install. Engram uses its own managed Python. If ContentFlow needs it, run `engram python install 3.12` while online.
 
 ```powershell
 engram pack list
@@ -102,12 +102,12 @@ Use the Windows x64 catalog to find and install tools for the features you use. 
 contentflow tools list
 contentflow tools install poppler
 contentflow tools check poppler
-contentflow tools path poppler pdftoppm
+contentflow tools path pdftoppm poppler
 ```
 
 The default storage is the ContentFlow pack's tools folder under the Engram shim or `%LOCALAPPDATA%\ContentFlow\tools` for standalone use. Set `$env:CONTENTFLOW_TOOLS_DIR` or pass `--tools-dir DIR` to use another folder. A managed version becomes visible after hash verification and a staging canary. Its `.contentflow-tool.json` receipt records the artifact, declared bins and SHA-256 hashes of all managed files. Keep the local tools directory and its receipts under your control.
 
-For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. `list` reports which versions have receipts. `check` and `path` verify all managed files in the catalog version if it has a receipt, or in the newest receipted version otherwise. Both commands direct you to `contentflow tools install ID` if verification fails. Keep extra DLLs, executables, manifests and `.local` entries out of directories that hold managed bins. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `path` and `remove` print manual instructions for link entries.
+For ZIPs and data files, `install --from FILE` uses the catalog SHA-256 and size limit. Entries with a `TBD` hash require a catalog refresh. `list` reports which versions have receipts. `check` and `path` verify all managed files in the catalog version if it has a receipt, or in the newest receipted version otherwise. Both commands direct you to `contentflow tools install ID` if verification fails. To select a specific file, put its relative path, filename or stem before the tool ID. Keep extra DLLs, executables, manifests and `.local` entries out of directories that hold managed bins. For link executables, `check` reports `found` with the version line when available or `not found` on PATH. A version difference adds `(catalog X)` and leaves the check successful. `path` and `remove` print manual instructions for link entries.
 
 For `link` entries with catalog `max_bytes` set to 0, such as `tesseract`, `espeak-ng` and `libreoffice`, `contentflow tools check` runs the matching executable it finds on PATH when a version check is configured. By design, ContentFlow leaves these PATH executables unpinned and does not hash-check them.
 
@@ -118,7 +118,7 @@ Run `contentflow tools install ID` or `contentflow tools update ID` to repair th
 `path` returns the selected managed bin's path and hash as two tab-separated fields. After installing Poppler and English language data and putting Tesseract on PATH, run the following with the inspection JSON for the same PDF.
 
 ```powershell
-$renderer = (contentflow tools path poppler pdftoppm) -split "\t", 2
+$renderer = (contentflow tools path pdftoppm poppler) -split "\t", 2
 $tesseract = (Get-Command tesseract.exe -CommandType Application).Source
 $engine = @($tesseract, (Get-FileHash -Algorithm SHA256 -LiteralPath $tesseract).Hash.ToLowerInvariant())
 $languageData = (contentflow tools path tessdata-eng) -split "\t", 2
@@ -142,15 +142,15 @@ ContentFlow does not run `pdftotext`, `pdfinfo` or the other tools below. OCR st
 
 | Need | Tool or download | How it fits |
 | --- | --- | --- |
-| Convert documents to Markdown or text | `contentflow tools install markitdown-gc` or [manual download](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
+| Convert documents to Markdown or text | [Manual setup](https://github.com/greatgc-flow/markitdown-gc) | Use its standalone conversion command to extract text. |
 | Check a PDF before OCR | `contentflow tools install poppler` or [manual download](https://github.com/oschwartz10612/poppler-windows/releases) | Use `pdftotext` to check the text layer and `pdfinfo` to count pages. |
 | Convert Office or HWP files to PDF before OCR | `contentflow tools install libreoffice` for [manual setup](https://www.libreoffice.org/), or [Microsoft Word](https://www.microsoft.com/en-us/microsoft-365/word) or [Hancom Office](https://www.hancom.com/) | Use LibreOffice headless (`soffice`) or Word for Office files. Use Hancom Office for HWP or HWPX. Export from the original app when exact layout matters. |
 | Convert between document formats | `contentflow tools install pandoc` or [manual download](https://pandoc.org/) | Convert drafts and exports between formats such as Markdown, HTML and DOCX. |
 | Inspect image or media metadata | Engram's ExifTool or [manual download](https://exiftool.org/) | Read embedded metadata before using the file. |
-| Transcribe long recordings or use a GPU | `contentflow tools install faster-whisper` or [manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
+| Transcribe long recordings or use a GPU | [Manual setup](https://github.com/SYSTRAN/faster-whisper) | Run it in its own Python environment, then use the transcript as input or compare it with ContentFlow's transcription. |
 | Draw diagrams or charts for a video | `contentflow tools install graphviz` or [manual download](https://graphviz.org/). Use `contentflow tools install mermaid-cli` for [manual setup](https://github.com/mermaid-js/mermaid-cli) with Node from Engram or your own setup. | Export a diagram or chart as an image for the video. |
 
-For markitdown-gc and faster-whisper, create and activate a separate venv for each tool, then run the matching command. These manual pip commands pin the named tools and resolve unpinned transitive dependencies from PyPI. The managed ContentFlow catalog does not verify those dependencies.
+MarkItDown GC and faster-whisper are guidance-only catalog entries. Install and update each in its own venv. Activate the matching venv before running the command below. These commands pin the named tools and resolve unpinned transitive dependencies from PyPI.
 
 ```powershell
 python -m pip install --index-url https://pypi.org/simple markitdown-gc==0.3.12
@@ -167,7 +167,7 @@ contentflow tools install --group ocr --group speech
 contentflow tools update --all
 ```
 
-Install all companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips current versions and prints manual setup instructions for link entries at the end.
+Install all managed companion tools or select groups from `ocr`, `speech`, `media`, and `docs`. Batch install skips verified current versions and prints setup instructions for manual entries at the end.
 Updating ContentFlow brings a new catalog. Run `tools update --all` to apply it to receipted tools. An upgrade publishes the new version only after its staging canary passes and keeps older versions in place. Retire an older version with the command printed by the upgrade.
 
 ## Try a feature
@@ -239,7 +239,7 @@ engram-ai ollama generate --model 'NAME:TAG' --model-digest 'SHA256' --prompt-fi
 engram-ai hindsight check-dependencies --help
 ```
 
-The AI pack checks cloud status and the model digest before sending the prompt. Actual generation was verified on Linux with one CPU model. Windows inference and GPU use are unqualified. Hindsight memory is not shipped yet. The dependency check requires a separately prepared environment. [Local AI and provider check details](../packs/ai/README.md)
+The AI pack checks cloud status and the model digest before sending the prompt. Actual generation was verified on Linux with one CPU model. Windows inference and GPU use are unqualified. Hindsight, its Python dependencies and PostgreSQL/pgvector are user-installed, with guidance only. Engram and the AI pack leave database provisioning to the user. The dependency check needs a separately prepared Windows x64 CPython 3.14.10 venv. [Local AI and provider check details](../packs/ai/README.md)
 
 ## Update, remove or install offline
 
