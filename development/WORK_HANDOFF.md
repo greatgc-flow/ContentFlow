@@ -1,6 +1,6 @@
 # ContentFlow and Engram development handoff
 
-Current state (2026-12-03): Engram v3.13.1 is released and v3.13.2 (#197) is in release; ContentFlow 0.2.1 is released. ContentFlow is a separate optional package; Engram owns host installation and catalog changes. Continue only from the current Engram release work and the open owner requests.
+Current state (2026-12-03): Engram v3.13.2 is released (#197); ContentFlow 0.2.1 is released. ContentFlow is a separate optional package; Engram owns host installation and catalog changes. Continue only from the current Engram release work and the open owner requests.
 
 ## Open items
 
