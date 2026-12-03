@@ -1,6 +1,6 @@
 # Install and use ContentFlow
 
-ContentFlow Lite 0.2.0 runs PDF OCR, transcription and speech synthesis locally and previews media workflows. The separate AI Lite 0.1.0 pack checks local providers and generates text through Ollama. Either app works on its own.
+ContentFlow Lite 0.2.1 runs PDF OCR, transcription and speech synthesis locally and previews media workflows. The separate AI Lite 0.1.0 pack checks local providers and generates text through Ollama. Either app works on its own.
 
 ## Pick your setup
 
